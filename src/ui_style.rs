@@ -25,6 +25,76 @@ pub const MAP_COLORS: [Color32; 7] = [
     Color32::from_rgb(74, 137, 142),
 ];
 
+pub fn dialog_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(Color32::from_rgb(15, 31, 48))
+        .stroke(egui::Stroke::new(1.0, Color32::from_rgb(52, 93, 125)))
+        .corner_radius(12.0)
+        .inner_margin(18.0)
+}
+
+pub fn dialog_card() -> egui::Frame {
+    egui::Frame::new()
+        .fill(Color32::from_rgb(19, 40, 60))
+        .stroke(egui::Stroke::new(1.0, Color32::from_rgb(51, 78, 103)))
+        .corner_radius(8.0)
+        .inner_margin(10.0)
+}
+
+pub fn dialog_action(label: &str, destructive: bool) -> egui::Button<'_> {
+    let (fill, text) = if destructive {
+        (Color32::from_rgb(166, 50, 64), TEXT)
+    } else {
+        (Color32::from_rgb(76, 209, 236), BG)
+    };
+    egui::Button::new(egui::RichText::new(label).color(text).strong())
+        .fill(fill)
+        .min_size(egui::vec2(0.0, 32.0))
+}
+
+pub fn dialog_heading(ui: &mut Ui, title: &str, folder: bool, destructive: bool) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        let (badge, _) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::hover());
+        if destructive {
+            let color = Color32::from_rgb(255, 154, 163);
+            ui.painter()
+                .rect_filled(badge, 7.0, Color32::from_rgb(65, 37, 52));
+            let body = egui::Rect::from_center_size(
+                badge.center() + egui::vec2(0.0, 2.0),
+                egui::vec2(10.0, 11.0),
+            );
+            ui.painter().rect_stroke(
+                body,
+                2.0,
+                egui::Stroke::new(1.4, color),
+                egui::StrokeKind::Inside,
+            );
+            ui.painter().hline(
+                badge.center().x - 7.0..=badge.center().x + 7.0,
+                body.top() - 2.0,
+                egui::Stroke::new(1.4, color),
+            );
+        } else {
+            ui.painter()
+                .rect_filled(badge, 7.0, Color32::from_rgb(22, 63, 85));
+            icon(ui, badge.shrink2(egui::vec2(8.0, 0.0)), folder);
+        }
+        ui.heading(title);
+    });
+}
+
+pub fn dialog_footer<R>(ui: &mut Ui, buttons: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.add_space(8.0);
+    ui.separator();
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), buttons)
+            .inner
+    })
+    .inner
+}
+
 pub fn slot(ui: &mut Ui, size: egui::Vec2, layout: egui::Layout, contents: impl FnOnce(&mut Ui)) {
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(layout));

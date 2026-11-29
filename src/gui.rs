@@ -1721,53 +1721,50 @@ impl DiskWeaveApp {
         let Some(plan) = &self.root_replacement else {
             return;
         };
-        let dialog = egui::Modal::new(egui::Id::unique("replace_scan_root")).show(ctx, |ui| {
-            ui.set_width((ctx.viewport_rect().width() - 48.0).clamp(240.0, 420.0));
-            ui.heading("새 최상위 폴더 스캔");
-            ui.add_space(12.0);
-            egui::Frame::new()
-                .fill(crate::ui_style::RAISED)
-                .corner_radius(6.0)
-                .inner_margin(12.0)
-                .show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.small("새 스캔 대상");
-                    ui.add_space(4.0);
-                    ui.add(egui::Label::new(plan.path.display().to_string()).wrap());
-                });
-            ui.add_space(12.0);
-            ui.strong(format!("교체할 분석 결과 ({}곳)", plan.overlaps.len()));
-            ui.add_space(4.0);
-            for entry in plan
-                .overlaps
-                .iter()
-                .take(3)
-                .filter_map(|id| self.scan.get(*id))
-            {
-                let path = entry.path.display().to_string();
-                ui.add(egui::Label::new(&path).truncate())
-                    .on_hover_text(path);
-            }
-            if plan.overlaps.len() > 3 {
-                ui.small(format!("외 {}곳", plan.overlaps.len() - 3));
-            }
-            ui.add_space(10.0);
-            ui.small(
-                "스캔이 완료된 뒤에만 교체합니다. 취소하거나 실패하면 기존 분석을 유지합니다.",
-            );
-            ui.add_space(14.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let start = ui
-                    .button(
-                        egui::RichText::new("새 최상위로 스캔")
-                            .strong()
-                            .color(accent()),
-                    )
-                    .clicked();
-                (ui.button("취소").clicked(), start)
-            })
-            .inner
-        });
+        let dialog = egui::Modal::new(egui::Id::unique("replace_scan_root"))
+            .frame(crate::ui_style::dialog_frame())
+            .show(ctx, |ui| {
+                ui.set_width((ctx.viewport_rect().width() - 48.0).clamp(240.0, 420.0));
+                crate::ui_style::dialog_heading(ui, "새 최상위 폴더 스캔", true, false);
+                ui.add_space(12.0);
+                egui::ScrollArea::vertical()
+                    .max_height((ctx.content_rect().height() - 148.0).max(64.0))
+                    .show(ui, |ui| {
+                        crate::ui_style::dialog_card().show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.small("새 스캔 대상");
+                            ui.add_space(4.0);
+                            ui.add(egui::Label::new(plan.path.display().to_string()).wrap());
+                        });
+                        ui.add_space(12.0);
+                        ui.strong(format!("교체할 분석 결과 ({}곳)", plan.overlaps.len()));
+                        ui.add_space(4.0);
+                        for entry in plan
+                            .overlaps
+                            .iter()
+                            .take(3)
+                            .filter_map(|id| self.scan.get(*id))
+                        {
+                            let path = entry.path.display().to_string();
+                            ui.add(egui::Label::new(&path).truncate())
+                                .on_hover_text(path);
+                        }
+                        if plan.overlaps.len() > 3 {
+                            ui.small(format!("외 {}곳", plan.overlaps.len() - 3));
+                        }
+                        ui.add_space(10.0);
+                        ui.small(concat!(
+                            "스캔이 완료된 뒤에만 교체합니다. ",
+                            "취소하거나 실패하면 기존 분석을 유지합니다."
+                        ));
+                    });
+                crate::ui_style::dialog_footer(ui, |ui| {
+                    let start = ui
+                        .add(crate::ui_style::dialog_action("스캔 시작", false))
+                        .clicked();
+                    (ui.button("취소").clicked(), start)
+                })
+            });
         let (cancel, start) = dialog.inner;
         if cancel || dialog.should_close() {
             self.root_replacement = None;
@@ -4110,6 +4107,7 @@ impl eframe::App for DiskWeaveApp {
             let mut open = self.details_open;
             egui::Window::new(self.details_title())
                 .id(egui::Id::unique("floating_details"))
+                .frame(crate::ui_style::dialog_frame())
                 .open(&mut open)
                 .default_width(240.0)
                 .show(ui.ctx(), |ui| {
@@ -4207,6 +4205,8 @@ impl eframe::App for DiskWeaveApp {
         if self.file_refresh.busy() || !self.file_refresh.errors.is_empty() {
             egui::Window::new("분석 목록 갱신")
                 .id(egui::Id::unique("file_refresh_status"))
+                .frame(crate::ui_style::dialog_frame())
+                .vscroll(true)
                 .collapsible(false)
                 .show(ui.ctx(), |ui| {
                     ui.label(self.file_refresh.label());
@@ -4310,7 +4310,7 @@ mod session_tests {
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
-                        egui::vec2(760.0, 500.0),
+                        egui::vec2(480.0, 320.0),
                     )),
                     events,
                     ..Default::default()
@@ -4325,7 +4325,9 @@ mod session_tests {
         let target_label = visible_text(&frame, "새 스캔 대상").unwrap();
         let overlap_label = visible_text(&frame, "교체할 분석 결과 (1곳)").unwrap();
         assert!(target_label.bottom() < overlap_label.top());
-        let button = visible_text(&frame, "새 최상위로 스캔").unwrap();
+        let button = visible_text(&frame, "스캔 시작").unwrap();
+        let cancel = visible_text(&frame, "취소").unwrap();
+        assert!(cancel.right() < button.left());
         click_at(&mut draw, button.center());
         assert!(app.scan.is_running());
         assert_eq!(app.scan.snapshots()[0].scan.folders[0].path, fixture.0);

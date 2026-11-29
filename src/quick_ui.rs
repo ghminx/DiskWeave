@@ -126,21 +126,29 @@ impl QuickUi {
         if let Some(hit) = self.scan_confirmation.as_ref() {
             let mut start = false;
             let mut cancel = escape;
-            egui::Modal::new(egui::Id::unique(id)).show(ctx, |ui| {
-                ui.set_width(360.0);
-                ui.heading(if hit.kind == TargetKind::Folder {
-                    "이 폴더 분석"
-                } else {
-                    "이 파일이 있는 폴더 분석"
+            egui::Modal::new(egui::Id::unique(id))
+                .frame(crate::ui_style::dialog_frame())
+                .show(ctx, |ui| {
+                    ui.set_width((ctx.content_rect().width() - 48.0).clamp(180.0, 360.0));
+                    let title = if hit.kind == TargetKind::Folder {
+                        "이 폴더 분석"
+                    } else {
+                        "이 파일이 있는 폴더 분석"
+                    };
+                    crate::ui_style::dialog_heading(ui, title, true, false);
+                    if let Some(folder) = hit.analysis_folder() {
+                        crate::ui_style::dialog_card().show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.add(egui::Label::new(folder.display().to_string()).wrap());
+                        });
+                    }
+                    crate::ui_style::dialog_footer(ui, |ui| {
+                        start = ui
+                            .add(crate::ui_style::dialog_action("분석 시작", false))
+                            .clicked();
+                        cancel |= ui.button("취소").clicked();
+                    });
                 });
-                if let Some(folder) = hit.analysis_folder() {
-                    ui.add(egui::Label::new(folder.display().to_string()).wrap());
-                }
-                ui.horizontal(|ui| {
-                    start = ui.button("분석 시작").clicked();
-                    cancel |= ui.button("취소").clicked();
-                });
-            });
             if cancel {
                 self.scan_confirmation = None;
             } else if start {

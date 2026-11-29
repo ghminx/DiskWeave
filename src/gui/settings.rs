@@ -128,13 +128,8 @@ impl DiskWeaveApp {
         let Some(mut draft) = self.settings_draft.take() else {
             return;
         };
-        let frame = egui::Frame::new()
-            .fill(crate::ui_style::SIDEBAR)
-            .stroke(egui::Stroke::new(1.0, crate::ui_style::LINE))
-            .corner_radius(10.0)
-            .inner_margin(18.0);
         let modal = egui::Modal::new(egui::Id::unique("workspace_settings"))
-            .frame(frame)
+            .frame(crate::ui_style::dialog_frame())
             .show(ctx, |ui| {
                 ui.set_width((ctx.content_rect().width() - 40.0).clamp(260.0, 500.0));
                 let close_from_title = ui

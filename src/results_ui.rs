@@ -70,13 +70,7 @@ fn dialog(title: &'static str, ctx: &egui::Context, width: f32) -> egui::Window<
     let rect = ctx.viewport_rect().shrink(16.0);
     let width = width.min(rect.width() - 32.0);
     egui::Window::new(title)
-        .frame(
-            egui::Frame::new()
-                .fill(crate::ui_style::SURFACE)
-                .stroke(egui::Stroke::new(1.0, crate::ui_style::LINE))
-                .inner_margin(16)
-                .corner_radius(8),
-        )
+        .frame(crate::ui_style::dialog_frame())
         .title_frame(
             egui::Frame::new()
                 .fill(crate::ui_style::SIDEBAR)
@@ -248,8 +242,7 @@ impl ResultsUi {
             dialog("파일 목록 내보내기",ctx,440.0).vscroll(false).open(&mut open).show(ctx, |ui| {
                 ui.spacing_mut().item_spacing.y=6.0;
                 egui::ScrollArea::vertical().id_salt("export_body").max_height((ctx.content_rect().height()-if matches!(self.job.status,Status::Idle){200.0}else{280.0}).max(100.0)).show(ui,|ui| {
-                ui.label("저장할 범위");
-                ui.small("이 창을 열었을 때의 결과를 저장합니다.");
+                ui.strong("저장 범위");
                 for (index, label) in ["현재 폴더와 하위 항목", "현재 분석 대상 전체", "현재 검색 결과", "모든 분석 위치"].into_iter().enumerate() {
                     if ui.add_enabled(available[index], egui::RadioButton::new(self.scope == index, label)).clicked() {
                         self.scope = index;
@@ -263,13 +256,12 @@ impl ResultsUi {
                     }
                 }
                 ui.add_space(8.0);
-                ui.label("CSV · Excel에서 열 수 있는 파일 목록");
-                ui.small("확인하지 못한 할당 크기와 날짜는 빈칸으로 저장합니다.");
+                ui.strong("CSV");
+                ui.small("이 창을 열었을 때의 결과를 저장합니다. 확인하지 못한 값은 빈칸으로 표시합니다.");
                 if context.sources.iter().any(|s|s.scan.error_count>0 || s.scan.metadata_error_count>0) {
                     ui.colored_label(egui::Color32::YELLOW,"일부 항목을 읽지 못한 분석 결과입니다.");
                 }
-                ui.small("파일 내용은 저장하지 않습니다. 폴더 크기는 하위 항목을 포함하므로 행의 크기를 모두 더하면 중복됩니다.");
-                ui.small("CSV에서는 파일명이 수식으로 실행되지 않도록 텍스트로 저장합니다. 이름·전체 경로·종류·크기·할당 크기·수정 날짜만 저장합니다.");
+                ui.small("폴더 크기에 하위 항목이 포함됩니다.");
                 });
                 self.status(ui);
                 ui.add_space(8.0);
@@ -297,41 +289,90 @@ impl ResultsUi {
         }
         if self.compare_open {
             let mut open = true;
-            dialog("분석 결과 비교",ctx,480.0).open(&mut open).show(ctx, |ui| {
-                ui.spacing_mut().item_spacing.y=6.0;
-                ui.label("같은 분석 경로의 전체 결과 두 개를 선택하세요.");
-                for before in [true,false] {
-                    ui.label(if before {"기준 결과"}else{"새 결과"});
-                    let label=if before {&self.before}else{&self.after}.as_ref().map(|p|p.display().to_string()).unwrap_or_else(||"선택한 파일 없음".into());
+            dialog("분석 결과 비교", ctx, 480.0)
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.label("같은 경로의 전체 분석 결과 두 개를 선택하세요.");
+                    for before in [true, false] {
+                        ui.label(if before {
+                            "기준 결과"
+                        } else {
+                            "새 결과"
+                        });
+                        let label = if before { &self.before } else { &self.after }
+                            .as_ref()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_else(|| "선택한 파일 없음".into());
+                        ui.horizontal(|ui| {
+                            ui.add(egui::Label::new(&label).truncate())
+                                .on_hover_text(label);
+                            if ui
+                                .add_enabled(!self.busy(), egui::Button::new("찾아보기…"))
+                                .clicked()
+                            {
+                                self.choose(move || {
+                                    rfd::FileDialog::new()
+                                        .set_title(if before {
+                                            "기준 결과 선택"
+                                        } else {
+                                            "새 결과 선택"
+                                        })
+                                        .add_filter("DiskWeave 분석 결과", &["dwsnap"])
+                                        .pick_file()
+                                        .map(|p| {
+                                            if before {
+                                                Picked::Before(p)
+                                            } else {
+                                                Picked::After(p)
+                                            }
+                                        })
+                                        .unwrap_or(Picked::Cancelled)
+                                });
+                            }
+                        });
+                    }
+                    ui.small("경로, 크기, 날짜 등 파일 정보를 비교합니다.");
+                    self.status(ui);
                     ui.horizontal(|ui| {
-                        ui.add(egui::Label::new(&label).truncate()).on_hover_text(label);
-                        if ui.add_enabled(!self.busy(),egui::Button::new("찾아보기…")).clicked() {
-                            self.choose(move||rfd::FileDialog::new().set_title(if before{"기준 결과 선택"}else{"새 결과 선택"}).add_filter("DiskWeave 분석 결과",&["dwsnap"]).pick_file().map(|p|if before{Picked::Before(p)}else{Picked::After(p)}).unwrap_or(Picked::Cancelled));
+                        if ui
+                            .add_enabled(
+                                self.before.is_some() && self.after.is_some() && !self.busy(),
+                                egui::Button::new(
+                                    egui::RichText::new("비교 시작").color(crate::ui_style::BG),
+                                )
+                                .fill(crate::ui_style::ACCENT),
+                            )
+                            .clicked()
+                        {
+                            self.start(Task::Compare {
+                                before: self.before.clone().unwrap(),
+                                after: self.after.clone().unwrap(),
+                            });
+                            self.compare_open = false;
+                        }
+                        if ui.button("닫기").clicked() {
+                            self.compare_open = false;
                         }
                     });
-                }
-                ui.small("경로와 메타데이터를 비교합니다. 파일 내용의 동일 여부를 검사하지 않습니다.");
-                self.status(ui);
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(self.before.is_some()&&self.after.is_some()&&!self.busy(),egui::Button::new(egui::RichText::new("비교 시작").color(crate::ui_style::BG)).fill(crate::ui_style::ACCENT)).clicked() {
-                        self.start(Task::Compare{before:self.before.clone().unwrap(),after:self.after.clone().unwrap()});self.compare_open=false;
-                    }
-                    if ui.button("닫기").clicked(){self.compare_open=false;}
                 });
-            });
             self.compare_open &= open && !ctx.input(|i| i.key_pressed(egui::Key::Escape));
         }
         if let Some((_, path)) = &self.overwrite {
             let mut replace = false;
             let mut cancel = false;
-            egui::Window::new("같은 이름의 파일이 있습니다")
+            dialog("같은 이름의 파일이 있습니다", ctx, 420.0)
                 .collapsible(false)
                 .resizable(false)
                 .show(ctx, |ui| {
-                    ui.label(path.display().to_string());
-                    ui.label("기존 파일을 새 결과로 바꾸시겠습니까?");
-                    ui.horizontal(|ui| {
-                        replace = ui.button("덮어쓰기").clicked();
+                    crate::ui_style::dialog_card().show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.add(egui::Label::new(path.display().to_string()).wrap());
+                    });
+                    crate::ui_style::dialog_footer(ui, |ui| {
+                        replace = ui
+                            .add(crate::ui_style::dialog_action("덮어쓰기", true))
+                            .clicked();
                         cancel = ui.button("취소").clicked();
                     });
                 });
