@@ -395,7 +395,7 @@ pub fn read_from(reader: impl Read, cancelled: impl Fn() -> bool) -> io::Result<
         parent.allocation.add(f.extra.allocation)?;
         Arc::make_mut(&mut scan.file_children[f.parent]).push(scan.files.len());
         scan.files.push(FileEntry {
-            name,
+            name: name.into_boxed_os_str(),
             parent: f.parent,
             logical_bytes: f.bytes,
             created: f.created.map(Time::decode).transpose()?,
@@ -623,7 +623,11 @@ mod tests {
         assert_eq!(restored.scan.folders[0].file_count, 3);
         assert_eq!(restored.scan.folders[0].folder_count, 1);
         assert_eq!(restored.scan.folders[0].path, root);
-        assert!(restored.scan.files.iter().any(|file| file.name == name));
+        assert!(restored
+            .scan
+            .files
+            .iter()
+            .any(|file| file.name.as_ref() == name));
         assert_eq!(restored.started, time);
         assert_eq!(restored.finished, time);
         assert_eq!(restored.elapsed, Duration::from_millis(12));

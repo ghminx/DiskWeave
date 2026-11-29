@@ -38,7 +38,7 @@ pub fn protect(
     let canonical_root = fs::canonicalize(root).unwrap_or_else(|_| root.clone());
     for file in &scan.files {
         check(cancelled)?;
-        let original = scan.folders[file.parent].path.join(&file.name);
+        let original = scan.folders[file.parent].path.join(file.name.as_ref());
         let normalized =
             canonical_root.join(original.strip_prefix(root).map_err(io::Error::other)?);
         if crate::locations::contains_path(&target, &normalized)?

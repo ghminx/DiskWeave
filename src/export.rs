@@ -283,7 +283,7 @@ mod tests {
         std::fs::create_dir_all(root.join("source")).unwrap();
         std::fs::write(root.join("source/original"), b"123").unwrap();
         let mut scan = crate::scanner::scan(&root.join("source"), || false).unwrap();
-        scan.files[0].name = "a,\"b\r\n.csv".into();
+        scan.files[0].name = std::ffi::OsStr::new("a,\"b\r\n.csv").into();
         scan.files[0].modified = None;
         let sources = [Snapshot {
             entries: None,
@@ -408,7 +408,7 @@ mod tests {
         let previous = std::fs::read(&csv).unwrap();
         assert!(write(&sources, &ExportScope::All, &csv, true, || true).is_err());
         assert_eq!(std::fs::read(&csv).unwrap(), previous);
-        Arc::get_mut(&mut sources[0].scan).unwrap().files[0].name = unusual;
+        Arc::get_mut(&mut sources[0].scan).unwrap().files[0].name = unusual.into_boxed_os_str();
         assert_eq!(
             write(&sources, &ExportScope::All, &csv, true, || false)
                 .unwrap_err()

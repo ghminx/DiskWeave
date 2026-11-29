@@ -1363,7 +1363,7 @@ impl<'a, T: Clone, R, F: FnMut(R) -> T> RowProjection<'a, T, R, F> {
 
 fn file_entry(name: &std::ffi::OsStr, parent: usize, n: &super::Node) -> crate::scanner::FileEntry {
     crate::scanner::FileEntry {
-        name: name.to_owned(),
+        name: name.into(),
         parent,
         logical_bytes: n.bytes,
         extra: n.extra,

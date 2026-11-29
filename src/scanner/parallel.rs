@@ -287,7 +287,7 @@ pub(super) fn scan_observed<'a>(
                                     needs_metadata(f.attributes, f.extra).then(|| MetadataRequest {
                                         attributes: f.attributes,
                                         index,
-                                        path: result.folders[f.parent].path.join(&f.name),
+                                        path: result.folders[f.parent].path.join(f.name.as_ref()),
                                         identity: f.extra.identity.value(),
                                         allocation: f.extra.allocation.value(),
                                     })
@@ -363,7 +363,7 @@ pub(super) fn scan_observed<'a>(
                                     extra,
                                     created: m.created,
                                     attributes: m.attributes,
-                                    name: m.name,
+                                    name: m.name.into_boxed_os_str(),
                                     parent,
                                     logical_bytes: m.logical_bytes,
                                     modified: m.modified,
@@ -419,7 +419,7 @@ pub(super) fn scan_observed<'a>(
                                 if result.metadata_issues.len() < MAX_REPORTED_ERRORS {
                                     let f = &result.files[index];
                                     result.metadata_issues.push(ScanIssue {
-                                        path: result.folders[f.parent].path.join(&f.name),
+                                        path: result.folders[f.parent].path.join(f.name.as_ref()),
                                         error,
                                     });
                                 }

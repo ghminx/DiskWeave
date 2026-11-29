@@ -18,7 +18,7 @@ impl<'a> PathKey<'a> {
             Item::Folder(id) => (&scan.folders[id], None),
             Item::File(id) => {
                 let file = &scan.files[id];
-                (&scan.folders[file.parent], Some(file.name.as_os_str()))
+                (&scan.folders[file.parent], Some(file.name.as_ref()))
             }
         };
         let single_component = name.is_some_and(|name| {

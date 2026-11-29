@@ -309,7 +309,7 @@ pub fn compute(
         group.1 += 1;
         let path = sources[source].scan.folders[file.parent]
             .path
-            .join(&file.name);
+            .join(file.name.as_ref());
         if let Some(local) = &mut local {
             local.ranked.insert((file.logical_bytes, Reverse(path)), id);
         } else {
@@ -532,7 +532,7 @@ mod tests {
         let row = result
             .files
             .iter()
-            .position(|file| file.name == "100")
+            .position(|file| file.name.as_ref() == "100")
             .unwrap();
         let file = &mut result.files[row];
         result.folders[0].logical_bytes -= file.logical_bytes;
@@ -789,7 +789,7 @@ mod tests {
             .scan
             .files
             .iter()
-            .position(|f| f.name == "same.bin")
+            .position(|f| f.name.as_ref() == "same.bin")
             .unwrap();
         let matched = StatsScope::Matches(vec![
             Hit {

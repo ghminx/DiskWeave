@@ -1,6 +1,6 @@
 use crate::explorer::Item;
 use crate::locations::Snapshot;
-use crate::search::{PathKey, Query, SearchInput, SortField, SortKey};
+use crate::search::{item_bytes, order_by_size, PathKey, Query, SearchInput, SortField, SortKey};
 use std::io;
 use std::sync::Arc;
 
@@ -21,7 +21,29 @@ pub fn search_all(
     cancelled: impl Fn() -> bool,
 ) -> io::Result<GlobalResults> {
     let query = input.compile(0)?;
-    let (hits, unknown_dates) = if input.sort == SortField::Path {
+    let (hits, unknown_dates) = if input.sort == SortField::Size {
+        let mut hits = Vec::new();
+        let mut unknown_dates = 0;
+        for (source, snapshot) in sources.iter().enumerate() {
+            let result = crate::search::matching(&snapshot.scan, &query, &cancelled)?;
+            unknown_dates += result.unknown_dates;
+            hits.extend(result.items.into_iter().map(|item| Hit { source, item }));
+        }
+        let hits = order_by_size(
+            hits,
+            |hit| {
+                let size = item_bytes(&sources[hit.source].scan, hit.item);
+                if input.descending {
+                    !size
+                } else {
+                    size
+                }
+            },
+            |hit| PathKey::new(&sources[hit.source].scan, hit.item),
+            &cancelled,
+        )?;
+        (hits, unknown_dates)
+    } else if input.sort == SortField::Path {
         order_hits(
             &sources,
             &query,
@@ -412,7 +434,7 @@ mod tests {
         let row = edited
             .files
             .iter()
-            .position(|file| file.name == "Beta.bin")
+            .position(|file| file.name.as_ref() == "Beta.bin")
             .unwrap();
         edited.files[row].logical_bytes = 11;
         edited.folders[0].logical_bytes += 4;
@@ -594,6 +616,7 @@ mod tests {
         std::fs::create_dir(root.join("b")).unwrap();
         std::fs::write(root.join("a").join("same.bin"), [0; 3]).unwrap();
         std::fs::write(root.join("b").join("same.bin"), [0; 9]).unwrap();
+        std::fs::write(root.join("b").join("same-tie.bin"), [0; 3]).unwrap();
         let sources = vec![
             Snapshot {
                 entries: None,
@@ -612,8 +635,27 @@ mod tests {
             text: "same".into(),
             ..Default::default()
         };
+        for (descending, expected) in [(true, [1, 0, 1]), (false, [0, 1, 1])] {
+            let input = SearchInput {
+                descending,
+                ..input.clone()
+            };
+            let hits = search_all(sources.clone(), &input, || false).unwrap();
+            assert_eq!(
+                hits.hits.iter().map(|hit| hit.source).collect::<Vec<_>>(),
+                expected
+            );
+            let checks = std::cell::Cell::new(0);
+            let error = search_all(sources.clone(), &input, || {
+                checks.set(checks.get() + 1);
+                checks.get() >= 4
+            })
+            .err()
+            .unwrap();
+            assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+        }
         let hits = search_all(sources, &input, || false).unwrap();
-        assert_eq!(hits.hits.len(), 2);
+        assert_eq!(hits.hits.len(), 3);
         assert_eq!(hits.sources[hits.hits[0].source].id, 20);
         assert_eq!(hits.sources[hits.hits[0].source].generation, 4);
         for hit in &hits.hits {

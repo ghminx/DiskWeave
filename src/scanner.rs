@@ -4,6 +4,8 @@ pub mod directory;
 mod parallel;
 #[path = "scanner/profile.rs"]
 pub mod profile;
+use std::ffi::OsStr;
+#[cfg(test)]
 use std::ffi::OsString;
 use std::fs;
 use std::io;
@@ -149,7 +151,7 @@ pub struct FileEntry {
     pub extra: crate::metadata::Extra,
     pub created: Option<SystemTime>,
     pub attributes: u32,
-    pub name: OsString,
+    pub name: Box<OsStr>,
     pub parent: usize,
     pub logical_bytes: u64,
     /// 수정 시각 조회 실패 시 None 유지.
@@ -380,7 +382,7 @@ impl ScanResult {
         self.file_children[folder]
             .iter()
             .copied()
-            .find(|&id| self.files[id].name == name)
+            .find(|&id| self.files[id].name.as_ref() == name)
     }
 
     pub fn search_folders(&self, query: &str) -> Vec<usize> {
@@ -814,7 +816,7 @@ pub fn scan_with_probe(
                     extra,
                     created: metadata.created().ok(),
                     attributes: metadata.file_attributes(),
-                    name: entry.file_name(),
+                    name: entry.file_name().into_boxed_os_str(),
                     parent: folder_index,
                     logical_bytes: metadata.len(),
                     modified: metadata.modified().ok(),
@@ -1141,11 +1143,11 @@ mod tests {
             (2, 10, plain.folders[0].allocation)
         );
         for f in &plain.files {
-            let path = plain.folders[f.parent].path.join(&f.name);
+            let path = plain.folders[f.parent].path.join(f.name.as_ref());
             let found = profiled
                 .files
                 .iter()
-                .find(|n| profiled.folders[n.parent].path.join(&n.name) == path)
+                .find(|n| profiled.folders[n.parent].path.join(n.name.as_ref()) == path)
                 .unwrap();
             assert_eq!(
                 (found.extra, found.modified, found.created),
@@ -1312,11 +1314,11 @@ mod tests {
                 (10, 2, 1)
             );
             for f in &old.files {
-                let path = old.folders[f.parent].path.join(&f.name);
+                let path = old.folders[f.parent].path.join(f.name.as_ref());
                 let actual = new
                     .files
                     .iter()
-                    .find(|n| new.folders[n.parent].path.join(&n.name) == path)
+                    .find(|n| new.folders[n.parent].path.join(n.name.as_ref()) == path)
                     .unwrap();
                 assert_eq!(
                     (
@@ -1374,11 +1376,11 @@ mod tests {
                     (3, 5, 8, 0, 0)
                 );
                 for f in &reference.files {
-                    let path = reference.folders[f.parent].path.join(&f.name);
+                    let path = reference.folders[f.parent].path.join(f.name.as_ref());
                     let actual = result
                         .files
                         .iter()
-                        .find(|f| result.folders[f.parent].path.join(&f.name) == path)
+                        .find(|f| result.folders[f.parent].path.join(f.name.as_ref()) == path)
                         .unwrap();
                     assert_eq!(
                         (
@@ -1394,7 +1396,7 @@ mod tests {
                     result
                         .files
                         .iter()
-                        .find(|f| f.name == "data")
+                        .find(|f| f.name.as_ref() == "data")
                         .unwrap()
                         .extra
                         .links
@@ -1504,7 +1506,7 @@ mod tests {
         let file = detailed
             .files
             .iter()
-            .find(|f| f.name == "data.bin")
+            .find(|f| f.name.as_ref() == "data.bin")
             .unwrap();
         assert_eq!(
             file.created,
@@ -1552,14 +1554,22 @@ mod tests {
         fs::write(root.join(&name), [1, 2, 3]).unwrap();
         fs::hard_link(root.join(&name), root.join("link.bin")).unwrap();
         let result = scan(&root, || false).unwrap();
-        let original = result.files.iter().find(|file| file.name == name).unwrap();
+        let original = result
+            .files
+            .iter()
+            .find(|file| file.name.as_ref() == name)
+            .unwrap();
         assert_eq!(original.name.encode_wide().collect::<Vec<_>>(), units);
         let detailed = scan_with_options(&root, true, || false, |_| {}).unwrap();
-        let original_detail = detailed.files.iter().find(|f| f.name == name).unwrap();
+        let original_detail = detailed
+            .files
+            .iter()
+            .find(|f| f.name.as_ref() == name)
+            .unwrap();
         let alias = detailed
             .files
             .iter()
-            .find(|f| f.name == "link.bin")
+            .find(|f| f.name.as_ref() == "link.bin")
             .unwrap();
         assert!(original_detail.extra.identity.value().is_some());
         assert_eq!(
@@ -1648,8 +1658,16 @@ mod tests {
                 ),
                 (3, 16389, 1)
             );
-            let original = result.files.iter().find(|f| f.name == "original").unwrap();
-            let alias = result.files.iter().find(|f| f.name == "alias").unwrap();
+            let original = result
+                .files
+                .iter()
+                .find(|f| f.name.as_ref() == "original")
+                .unwrap();
+            let alias = result
+                .files
+                .iter()
+                .find(|f| f.name.as_ref() == "alias")
+                .unwrap();
             assert_eq!(original.extra.identity, alias.extra.identity);
             assert_eq!(original.extra.links.value(), Some(2));
             assert_eq!(result.folders[0].allocation.unsupported, 1);
@@ -1777,7 +1795,7 @@ mod tests {
                 .iter()
                 .map(|f| {
                     (
-                        scan.folders[f.parent].path.join(&f.name),
+                        scan.folders[f.parent].path.join(f.name.as_ref()),
                         (
                             f.logical_bytes,
                             f.created,
@@ -1928,7 +1946,7 @@ mod tests {
         let file = result
             .files
             .iter()
-            .find(|file| file.name == "한글.bin")
+            .find(|file| file.name.as_ref() == "한글.bin")
             .unwrap();
         assert_eq!((file.parent, file.logical_bytes), (nested, 3));
         assert_eq!(

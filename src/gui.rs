@@ -3774,7 +3774,7 @@ impl eframe::App for DiskWeaveApp {
                 Some(crate::link_details::Key {
                     path: scan.folders[scan.files[file].parent]
                         .path
-                        .join(&scan.files[file].name),
+                        .join(scan.files[file].name.as_ref()),
                     identity: scan.files[file].extra.identity.value()?,
                     source,
                     generation,
@@ -5106,7 +5106,7 @@ mod session_tests {
             .scan
             .files
             .iter()
-            .position(|file| file.name == "선택한 파일.txt")
+            .position(|file| file.name.as_ref() == "선택한 파일.txt")
             .unwrap();
         app.detail_target = Some((source.id, source.generation, Item::File(marked_id)));
         assert_eq!(app.copy_selection_paths(), [marked]);

@@ -902,7 +902,7 @@ mod tests {
         let file = scan
             .files
             .iter()
-            .position(|file| file.name == "model.bin")
+            .position(|file| file.name.as_ref() == "model.bin")
             .unwrap();
         let mut explorer = Explorer::new(&scan);
         let mut view = SearchView::default();

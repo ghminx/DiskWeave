@@ -171,7 +171,7 @@ pub fn item_path(result: &ScanResult, item: Item) -> PathBuf {
         Item::Folder(id) => result.folders[id].path.clone(),
         Item::File(id) => result.folders[result.files[id].parent]
             .path
-            .join(&result.files[id].name),
+            .join(result.files[id].name.as_ref()),
     }
 }
 
@@ -242,7 +242,18 @@ pub fn search(
     cancelled: impl Fn() -> bool,
 ) -> io::Result<SearchResults> {
     let result_items = matching(result, query, &cancelled)?;
-    let items = if query.sort == SortField::Path {
+    let items = if query.sort == SortField::Size {
+        order_by_size(
+            result_items.items,
+            |item| {
+                let file = !query.active && matches!(item, Item::File(_));
+                let size = item_bytes(result, item);
+                (file, if query.descending { !size } else { size })
+            },
+            |item| PathKey::new(result, item),
+            &cancelled,
+        )?
+    } else if query.sort == SortField::Path {
         order_items(
             result_items.items,
             |item| PathKey::new(result, item),
@@ -264,12 +275,43 @@ pub fn search(
     })
 }
 
-fn order_items<K>(
-    items: Vec<Item>,
-    make_key: impl Fn(Item) -> K,
+pub(crate) fn order_by_size<'a, T: Copy, K: Ord>(
+    mut items: Vec<T>,
+    key: impl Fn(T) -> K,
+    path_key: impl Fn(T) -> PathKey<'a>,
+    cancelled: &impl Fn() -> bool,
+) -> io::Result<Vec<T>> {
+    crate::output::check(cancelled)?;
+    items.sort_unstable_by_key(|&item| key(item));
+    let mut remaining = items.as_mut_slice();
+    while let Some(&first) = remaining.first() {
+        let first_key = key(first);
+        let end = remaining
+            .iter()
+            .position(|&item| key(item) != first_key)
+            .unwrap_or(remaining.len());
+        let (ties, rest) = remaining.split_at_mut(end);
+        if ties.len() > 1 {
+            let sorted = order_items(
+                ties.to_vec(),
+                &path_key,
+                |a, b| a.compare(b, false, false),
+                cancelled,
+            )?;
+            ties.copy_from_slice(&sorted);
+        }
+        crate::output::check(cancelled)?;
+        remaining = rest;
+    }
+    Ok(items)
+}
+
+fn order_items<T: Copy, K>(
+    items: Vec<T>,
+    make_key: impl Fn(T) -> K,
     compare: impl Fn(&K, &K) -> std::cmp::Ordering,
     cancelled: &impl Fn() -> bool,
-) -> io::Result<Vec<Item>> {
+) -> io::Result<Vec<T>> {
     let mut keyed = Vec::with_capacity(items.len());
     for item in items {
         crate::output::check(cancelled)?;
@@ -571,6 +613,44 @@ mod tests {
     impl Drop for Fixture {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.root).unwrap();
+        }
+    }
+
+    #[test]
+    fn size_search_keeps_ties_in_path_order_in_both_directions_and_cancels() {
+        let fixture = Fixture::new();
+        fs::write(fixture.root.join("Data/맞춤-a.bin"), [0; 4]).unwrap();
+        fs::write(fixture.root.join("Database/맞춤-b.bin"), [0; 4]).unwrap();
+        fs::write(fixture.root.join("Data/deep/맞춤-c.bin"), [0; 8]).unwrap();
+        let scan = scanner::scan(&fixture.root, || false).unwrap();
+        let mut input = SearchInput {
+            text: "맞춤".into(),
+            sort: SortField::Size,
+            recursive: true,
+            descending: false,
+            ..Default::default()
+        };
+        for expected in [
+            ["맞춤-a.bin", "맞춤-b.bin", "맞춤-c.bin"],
+            ["맞춤-c.bin", "맞춤-a.bin", "맞춤-b.bin"],
+        ] {
+            let query = input.compile(0).unwrap();
+            let result = search(&scan, &query, || false).unwrap();
+            let names: Vec<_> = result
+                .items
+                .iter()
+                .map(|&item| item_name(&scan, item))
+                .collect();
+            assert_eq!(names, expected);
+            let checks = std::cell::Cell::new(0);
+            let error = search(&scan, &query, || {
+                checks.set(checks.get() + 1);
+                checks.get() >= 5
+            })
+            .err()
+            .unwrap();
+            assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+            input.descending = true;
         }
     }
 

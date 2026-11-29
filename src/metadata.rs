@@ -743,7 +743,7 @@ mod tests {
             )
             .unwrap();
             for entry in &scan.files {
-                let expected = read(&root.join(&entry.name));
+                let expected = read(&root.join(entry.name.as_ref()));
                 assert_eq!(entry.extra, expected.values);
             }
         }
@@ -754,7 +754,7 @@ mod tests {
         assert_eq!(
             scan.files
                 .iter()
-                .find(|f| f.name == "sparse.bin")
+                .find(|f| f.name.as_ref() == "sparse.bin")
                 .unwrap()
                 .extra
                 .allocation
@@ -771,7 +771,7 @@ mod tests {
         .unwrap();
         assert_eq!(unified.files.len(), 2);
         for entry in &unified.files {
-            let expected = read(&root.join(&entry.name));
+            let expected = read(&root.join(entry.name.as_ref()));
             assert_eq!(entry.extra.allocation, expected.values.allocation);
             assert_eq!(entry.extra.identity, expected.values.identity);
         }

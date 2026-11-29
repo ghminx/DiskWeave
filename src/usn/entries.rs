@@ -601,7 +601,7 @@ impl Entries {
         }
         for file in &scan.files {
             crate::output::check(cancelled)?;
-            let path = scan.folders[file.parent].path.join(&file.name);
+            let path = scan.folders[file.parent].path.join(file.name.as_ref());
             files.push(self.key_number(path.strip_prefix(root).unwrap()).unwrap());
         }
         self.project(folders, files, cancelled)

@@ -1079,7 +1079,7 @@ pub(crate) mod tests {
         for path in scan.folders.iter().map(|f| f.path.clone()).chain(
             scan.files
                 .iter()
-                .map(|f| scan.folders[f.parent].path.join(&f.name)),
+                .map(|f| scan.folders[f.parent].path.join(f.name.as_ref())),
         ) {
             let Some(crate::ntfs::Id::V2(id)) =
                 crate::ntfs_native::inspect_file(&path, false, &volume)
@@ -1321,7 +1321,7 @@ pub(crate) mod tests {
         assert_eq!(after.scan.folders[0].file_count, 131);
         assert_eq!(after.scan.children[0][0], branch_row);
         let first = after.scan.file_children[branch_row][0];
-        assert_eq!(after.scan.files[first].name, "file");
+        assert_eq!(after.scan.files[first].name.as_ref(), "file");
         let query = crate::search::SearchInput {
             min_size: "6".into(),
             ..Default::default()
@@ -1408,7 +1408,7 @@ pub(crate) mod tests {
                 .scan
                 .files
                 .iter()
-                .filter(|file| file.name == "alias")
+                .filter(|file| file.name.as_ref() == "alias")
                 .count(),
             1
         );
@@ -2301,7 +2301,9 @@ pub(crate) mod tests {
         sender.write(&mut wire, &mut index, &|| false).unwrap();
         assert!(receiver.receive(&mut wire.as_slice(), &|| false).unwrap());
         assert_eq!(
-            receiver.snapshot(&|| false).unwrap().scan.files[0].name,
+            receiver.snapshot(&|| false).unwrap().scan.files[0]
+                .name
+                .as_ref(),
             "longer-name-for-budget.bin"
         );
     }
@@ -2686,7 +2688,10 @@ pub(crate) mod tests {
             assert!(receiver.receive(&mut wire.as_slice(), &|| false).unwrap());
             let updated = receiver.snapshot(&|| false).unwrap();
             assert_eq!(updated.scan.files.len(), 1);
-            assert_eq!(&updated.scan.files[0].name, new.file_name().unwrap());
+            assert_eq!(
+                updated.scan.files[0].name.as_ref(),
+                new.file_name().unwrap()
+            );
             assert_eq!(updated.scan.folders[0].logical_bytes, 3);
         }
         let extra = fixture.0.join("extra");

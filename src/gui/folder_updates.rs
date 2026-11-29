@@ -111,7 +111,7 @@ impl LiveRows {
             .collect();
         let scanned_files: HashMap<_, _> = scan.file_children[folder]
             .iter()
-            .map(|&id| (scan.files[id].name.as_os_str(), id))
+            .map(|&id| (scan.files[id].name.as_ref(), id))
             .collect();
         let mut rows: Vec<_> = entries
             .iter()

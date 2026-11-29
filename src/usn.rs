@@ -551,7 +551,7 @@ impl Checkpoint {
                 || unreadable(f.parent)
                 || blocked_names
                     .get(&f.parent)
-                    .is_some_and(|names| names.contains(&f.name))
+                    .is_some_and(|names| names.contains(f.name.as_ref()))
             {
                 return Err(invalid("미수집 경로와 정상 파일 목록이 겹칩니다"));
             }
@@ -785,7 +785,7 @@ impl Index {
             )?;
         }
         for (i, f) in record.scan.files.iter().enumerate() {
-            let p = record.scan.folders[f.parent].path.join(&f.name);
+            let p = record.scan.folders[f.parent].path.join(f.name.as_ref());
             use crate::metadata::{Field, Missing};
             let failed = matches!(
                 f.extra.allocation,
@@ -1449,7 +1449,7 @@ impl Index {
                     }
                 }
                 scan.files.push(FileEntry {
-                    name: p.name().to_owned(),
+                    name: p.name().into(),
                     parent,
                     logical_bytes: n.bytes,
                     created: n.created,
@@ -1799,7 +1799,7 @@ mod tests {
                 .iter()
                 .map(|f| {
                     (
-                        scan.folders[f.parent].path.join(&f.name),
+                        scan.folders[f.parent].path.join(f.name.as_ref()),
                         (
                             f.logical_bytes,
                             f.created,
@@ -1880,7 +1880,7 @@ mod tests {
                 .iter()
                 .map(|file| {
                     (
-                        scan.folders[file.parent].path.join(&file.name),
+                        scan.folders[file.parent].path.join(file.name.as_ref()),
                         (
                             file.logical_bytes,
                             file.created,
@@ -2321,7 +2321,7 @@ mod tests {
         assert_eq!(record.scan.folders[0].logical_bytes, 8);
         assert_eq!(record.scan.folders.len(), 2);
         assert_eq!(record.scan.files.len(), 1);
-        assert_eq!(record.scan.files[0].name, "keep.bin");
+        assert_eq!(record.scan.files[0].name.as_ref(), "keep.bin");
         record
             .tracking
             .as_ref()
@@ -2405,7 +2405,7 @@ mod tests {
         let record = index.snapshot(&|| false).unwrap();
         assert_eq!(record.scan.folders.len(), 2);
         assert_eq!(record.scan.files.len(), 1);
-        assert_eq!(record.scan.files[0].name, "keep.bin");
+        assert_eq!(record.scan.files[0].name.as_ref(), "keep.bin");
         assert_eq!(record.scan.folders[0].logical_bytes, 3);
         assert_eq!(record.scan.error_count, 0);
         record
@@ -2451,7 +2451,7 @@ mod tests {
         assert_eq!(after.scan.folders[0].logical_bytes, 3);
         assert_eq!(after.scan.folders.len(), 1);
         assert_eq!(after.scan.files.len(), 1);
-        assert_eq!(after.scan.files[0].name, "keep.bin");
+        assert_eq!(after.scan.files[0].name.as_ref(), "keep.bin");
         after
             .tracking
             .as_ref()
@@ -2744,7 +2744,11 @@ mod tests {
             record.scan.folders[0].access,
             crate::scanner::FolderAccess::Partial
         );
-        assert!(!record.scan.files.iter().any(|f| f.name == "locked.bin"));
+        assert!(!record
+            .scan
+            .files
+            .iter()
+            .any(|f| f.name.as_ref() == "locked.bin"));
         record
             .tracking
             .as_ref()
@@ -3060,7 +3064,7 @@ mod tests {
         else {
             panic!("같은 파일 ID 보존 필요")
         };
-        assert_eq!(after.scan.files[row].name, "a");
+        assert_eq!(after.scan.files[row].name.as_ref(), "a");
         assert_eq!(after.scan.files[row].logical_bytes, 7);
     }
     #[test]
@@ -3268,7 +3272,7 @@ mod tests {
                 .scan
                 .files
                 .iter()
-                .position(|file| file.name == name)
+                .position(|file| file.name.as_ref() == name)
                 .unwrap();
             record
                 .entries

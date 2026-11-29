@@ -583,7 +583,7 @@ mod tests {
         let file = scan
             .files
             .iter()
-            .position(|f| f.name == "model.bin")
+            .position(|f| f.name.as_ref() == "model.bin")
             .unwrap();
         scan.files[file].modified = None;
         let info = detail(&scan, Item::File(file));
