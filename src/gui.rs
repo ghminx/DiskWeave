@@ -2895,8 +2895,6 @@ impl DiskWeaveApp {
                         });
                 }
             });
-        ui.add_space(5.0);
-        ui.small("   화살표 또는 폴더 더블클릭으로 펼치기");
         if let Some(folder) = toggle {
             explorer.toggle_folder(&source.scan, folder);
         }
@@ -2997,9 +2995,6 @@ impl DiskWeaveApp {
                         let can_go_up = folder != 0 && !global && !self.search.whole_scan;
                         if crate::ui_style::navigation_button(ui, can_go_up, 0).clicked() {
                             destination = source.scan.folders[folder].parent;
-                        }
-                        if !self.folder_tabs.is_split() {
-                            ui.small("현재 폴더");
                         }
                         let path = &source.scan.folders[folder].path;
                         let display = path.display().to_string();
@@ -5499,7 +5494,12 @@ mod session_tests {
         };
         draw_navigation(Vec::new());
         let frame = draw_navigation(Vec::new());
-        let y = visible_text(&frame, "현재 폴더").unwrap().center().y;
+        assert!(visible_text(&frame, "현재 폴더").is_none());
+        let path = fixture.0.join("child");
+        let y = visible_text(&frame, &path.display().to_string())
+            .unwrap()
+            .center()
+            .y;
         click_at(&mut draw_navigation, egui::pos2(113.0, y));
         assert_eq!(app.explorer.as_ref().unwrap().folder(), 0);
     }

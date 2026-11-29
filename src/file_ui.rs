@@ -1,3 +1,4 @@
+use crate::ui_style::{ACCENT, LINE, MUTED, SELECTED, SIDEBAR, SURFACE};
 use crate::{
     file_job::Controller,
     file_ops::{Action, Collision, Outcome, Request},
@@ -64,6 +65,23 @@ pub fn drop_hint(ui: &egui::Ui, response: &egui::Response) {
         );
     }
 }
+fn operation_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(SIDEBAR)
+        .stroke(egui::Stroke::new(1.0, LINE))
+        .corner_radius(10.0)
+        .inner_margin(18.0)
+}
+
+fn operation_footer(ui: &mut egui::Ui, buttons: impl FnOnce(&mut egui::Ui)) {
+    ui.add_space(8.0);
+    ui.separator();
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), buttons);
+    });
+}
+
 impl FileUi {
     pub fn execution_allowed(&self, plan: &crate::file_ops::Plan) -> bool {
         (!matches!(plan.action, Action::Recycle) || self.delete_confirmed)
@@ -255,105 +273,142 @@ impl FileUi {
         self.dialog.is_some() || self.importing || job.busy()
     }
     pub fn show(&mut self, ctx: &egui::Context, job: &mut Controller) {
-        let width = (ctx.content_rect().width() - 48.0).clamp(260.0, 620.0);
+        let viewport = ctx.content_rect();
+        let width = (viewport.width() - 54.0).clamp(180.0, 520.0);
+        let body_height = (viewport.height() - 148.0).max(64.0);
         if self.importing {
-            egui::Modal::new(egui::Id::unique("file_import")).show(ctx, |ui| {
-                ui.set_width(width);
-                ui.heading("파일 가져오기");
-                ui.add_space(12.0);
-                ui.label("탐색기에서 파일·폴더를 이 창으로 끌어다 놓으세요.");
-                ui.label("다음 화면에서 복사/이동과 목적지를 확인합니다.");
-                ui.small("분석 대상은 바뀌지 않습니다.");
-                if ui.button("취소").clicked() {
-                    self.importing = false;
-                }
-            });
+            egui::Modal::new(egui::Id::unique("file_import"))
+                .frame(operation_frame())
+                .show(ctx, |ui| {
+                    ui.set_width(width);
+                    ui.heading("파일 가져오기");
+                    ui.add_space(8.0);
+                    egui::Frame::new()
+                        .fill(SURFACE)
+                        .stroke(egui::Stroke::new(1.0, LINE))
+                        .corner_radius(8.0)
+                        .inner_margin(12.0)
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(
+                                        "탐색기에서 파일·폴더를 이 창으로 끌어다 놓으세요.",
+                                    )
+                                    .strong(),
+                                )
+                                .wrap(),
+                            );
+                            ui.add(egui::Label::new(egui::RichText::new(
+                                "다음 화면에서 복사 또는 이동을 선택하고 목적지를 확인합니다.",
+                            ).color(MUTED)).wrap());
+                        });
+                    operation_footer(ui, |ui| {
+                        if ui.button("취소").clicked() {
+                            self.importing = false;
+                        }
+                    });
+                });
         }
-        if self.dialog.is_some() {
+        if let Some(d) = &mut self.dialog {
             let mut submit = false;
             let mut cancel = false;
-            egui::Modal::new(egui::Id::unique("file_operation_input")).show(ctx, |ui| {
-                ui.set_width(width);
-                let d = self.dialog.as_mut().unwrap();
-                ui.heading(d.kind.label());
-                ui.add_space(12.0);
-                ui.label("1. 작업 설정   →   2. 변경 내용 검토   →   3. 실행");
-                ui.small(
-                    "이 화면에서는 파일이 변경되지 않습니다. 다음 단계에서 검토 후 실행합니다.",
-                );
-                ui.add_space(12.0);
-                ui.separator();
-                ui.add_space(10.0);
-                if d.transfer_choice {
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(&mut d.kind, Kind::Copy, "복사");
-                        ui.selectable_value(&mut d.kind, Kind::Move, "이동");
-                    });
-                }
-                ui.add_space(10.0);
-                ui.label(if d.kind == Kind::Folder {
-                    "현재 폴더 안에 생성합니다".into()
-                } else {
-                    format!("선택한 {}개 항목", d.context.paths.len())
-                });
-                egui::ScrollArea::vertical()
-                    .max_height(100.0)
-                    .id_salt("operation_sources")
-                    .show(ui, |ui| {
-                        for path in &d.context.paths {
-                            ui.add(egui::Label::new(path.display().to_string()).wrap());
-                        }
-                    });
-                if matches!(d.kind, Kind::Copy | Kind::Move) {
-                    ui.add_space(10.0);
-                    ui.label("목적지 폴더");
-                    ui.add_space(4.0);
-                    ui.add(crate::ui_style::text_field(
-                        &mut d.destination,
-                        f32::INFINITY,
-                    ));
+            egui::Modal::new(egui::Id::unique("file_operation_input"))
+                .frame(operation_frame())
+                .show(ctx, |ui| {
+                    ui.set_width(width);
+                    ui.heading(d.kind.label());
                     ui.add_space(8.0);
-                    if ui.button("목적지 선택…").clicked() {
-                        if let Some(path) = rfd::FileDialog::new()
-                            .set_title("목적지 폴더 선택")
-                            .pick_folder()
-                        {
-                            d.destination = path.display().to_string();
-                        }
-                    }
-                } else if d.kind == Kind::Recycle {
-                    ui.colored_label(
-                        egui::Color32::from_rgb(255, 145, 140),
-                        "선택한 항목과 하위 항목을 휴지통으로 옮깁니다.",
-                    );
-                    ui.label("휴지통 지원을 확인할 수 없으면 실행하지 않습니다.");
-                } else {
-                    ui.add_space(10.0);
-                    ui.label(if d.kind == Kind::Rename {
-                        "새 이름"
-                    } else {
-                        "폴더 이름"
+                    egui::ScrollArea::vertical()
+                        .max_height(body_height)
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 8.0;
+                            if d.transfer_choice {
+                                ui.horizontal(|ui| {
+                                    ui.selectable_value(&mut d.kind, Kind::Copy, "복사");
+                                    ui.selectable_value(&mut d.kind, Kind::Move, "이동");
+                                });
+                            }
+                            if d.kind == Kind::Folder {
+                                ui.colored_label(ACCENT, "생성 위치");
+                                if let Some(parent) = &d.context.current {
+                                    ui.add(egui::Label::new(parent.display().to_string()).wrap());
+                                }
+                            } else {
+                                ui.colored_label(
+                                    ACCENT,
+                                    format!("선택한 {}개 항목", d.context.paths.len()),
+                                );
+                                egui::ScrollArea::vertical()
+                                    .max_height(84.0)
+                                    .id_salt("operation_sources")
+                                    .show(ui, |ui| {
+                                        for path in &d.context.paths {
+                                            ui.add(
+                                                egui::Label::new(path.display().to_string()).wrap(),
+                                            );
+                                        }
+                                    });
+                            }
+                            match d.kind {
+                                Kind::Copy | Kind::Move => {
+                                    ui.colored_label(ACCENT, "목적지 폴더");
+                                    ui.add(crate::ui_style::text_field(
+                                        &mut d.destination,
+                                        f32::INFINITY,
+                                    ));
+                                    if ui.button("목적지 선택…").clicked() {
+                                        if let Some(path) = rfd::FileDialog::new()
+                                            .set_title("목적지 폴더 선택")
+                                            .pick_folder()
+                                        {
+                                            d.destination = path.display().to_string();
+                                        }
+                                    }
+                                }
+                                Kind::Recycle => {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(
+                                                "선택한 항목과 하위 항목을 휴지통으로 옮깁니다.",
+                                            )
+                                            .color(egui::Color32::from_rgb(255, 145, 140)),
+                                        )
+                                        .wrap(),
+                                    );
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(
+                                                "휴지통 지원을 확인할 수 없으면 실행하지 않습니다.",
+                                            )
+                                            .color(MUTED),
+                                        )
+                                        .wrap(),
+                                    );
+                                }
+                                Kind::Rename | Kind::Folder => {
+                                    ui.colored_label(
+                                        ACCENT,
+                                        if d.kind == Kind::Rename {
+                                            "새 이름"
+                                        } else {
+                                            "폴더 이름"
+                                        },
+                                    );
+                                    ui.add(crate::ui_style::text_field(&mut d.name, f32::INFINITY));
+                                }
+                            }
+                            if let Some(error) = &self.error {
+                                ui.colored_label(egui::Color32::from_rgb(255, 145, 140), error);
+                            }
+                        });
+                    operation_footer(ui, |ui| {
+                        submit = ui
+                            .add(egui::Button::new("변경 내용 검토 →").fill(SELECTED))
+                            .clicked();
+                        cancel = ui.button("취소").clicked();
                     });
-                    ui.add_space(4.0);
-                    ui.add(crate::ui_style::text_field(&mut d.name, f32::INFINITY));
-                    if let Some(parent) = &d.context.current {
-                        ui.add_space(6.0);
-                        ui.add(egui::Label::new(parent.display().to_string()).wrap());
-                    }
-                }
-                if let Some(error) = &self.error {
-                    ui.colored_label(egui::Color32::from_rgb(255, 145, 140), error);
-                }
-                ui.add_space(16.0);
-                ui.separator();
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    cancel = ui.button("취소").clicked();
-                    submit = ui
-                        .add(egui::Button::new("변경 내용 검토 →").fill(crate::ui_style::SELECTED))
-                        .clicked();
                 });
-            });
             if cancel {
                 self.dialog = None;
             }
@@ -384,10 +439,8 @@ impl FileUi {
                 (ctx.content_rect().width() - width) * 0.5,
                 (ctx.content_rect().height() - 300.0).max(20.0) * 0.5,
             ))
-            .frame(
-                egui::Frame::window(&ctx.style_of(egui::Theme::Dark))
-                    .fill(crate::ui_style::SIDEBAR),
-            )
+            .frame(operation_frame())
+            .scroll([false, true])
             .default_width(width)
             .max_width(width)
             .max_height((ctx.content_rect().height() - 70.0).max(260.0))
@@ -513,8 +566,7 @@ impl FileUi {
                             "표시된 기존 파일을 바꾸는 데 동의합니다",
                         );
                     }
-                    ui.horizontal(|ui| {
-                        cancel = ui.button("취소").clicked();
+                    operation_footer(ui, |ui| {
                         confirm = ui
                             .add_enabled(
                                 self.execution_allowed(plan),
@@ -532,6 +584,7 @@ impl FileUi {
                                 ),
                             )
                             .clicked();
+                        cancel = ui.button("취소").clicked();
                     });
                 }
                 if let Some(report) = &job.report {
@@ -626,6 +679,69 @@ impl FileUi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_operation_dialogs_fit_a_small_viewport() {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(480.0, 320.0));
+        for kind in [
+            None,
+            Some(Kind::Folder),
+            Some(Kind::Rename),
+            Some(Kind::Copy),
+            Some(Kind::Move),
+            Some(Kind::Recycle),
+        ] {
+            let ctx = egui::Context::default();
+            crate::ui_style::apply(&ctx);
+            let mut state = FileUi::default();
+            let mut job = Controller::default();
+            if let Some(kind) = kind {
+                state
+                    .begin(
+                        kind,
+                        Context {
+                            paths: vec![PathBuf::from(format!(
+                                "C:\\fixture\\{}",
+                                "긴이름".repeat(70)
+                            ))],
+                            current: Some("C:\\fixture".into()),
+                            protected: vec![],
+                            writable: true,
+                        },
+                    )
+                    .unwrap();
+            } else {
+                state.importing = true;
+            }
+            let mut input = egui::RawInput {
+                screen_rect: Some(screen),
+                time: Some(0.0),
+                ..Default::default()
+            };
+            ctx.run_ui(input.clone(), |_| state.show(&ctx, &mut job))
+                .textures_delta
+                .clear();
+            input.time = Some(1.0);
+            let mut output = ctx.run_ui(input, |_| state.show(&ctx, &mut job));
+            output.textures_delta.clear();
+            let visible = |label| {
+                output.shapes.iter().any(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => {
+                        let rect = text.visual_bounding_rect();
+                        screen.contains_rect(rect) && shape.clip_rect.contains_rect(rect)
+                    }
+                    _ => false,
+                })
+            };
+            let title = kind.map_or("파일 가져오기", Kind::label);
+            assert!(visible(title), "{title}");
+            assert!(visible("취소"), "{title}");
+            if kind.is_some() {
+                assert!(visible("변경 내용 검토 →"), "{title}");
+            }
+        }
+    }
+
     #[test]
     fn recycling_requires_explicit_confirmation_and_blocks_saved_results() {
         let root = std::env::temp_dir().join(format!(
