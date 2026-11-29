@@ -314,6 +314,13 @@ impl QuickUi {
                 let width = ui.available_width() - if manual { 76.0 } else { 0.0 };
                 let input = ui.add(
                     crate::ui_style::text_field(&mut quick.text, width)
+                        .frame(
+                            egui::Frame::new()
+                                .fill(ui.visuals().extreme_bg_color)
+                                .stroke(egui::Stroke::new(1.0, crate::ui_style::LINE))
+                                .corner_radius(6.0)
+                                .inner_margin(egui::Margin::symmetric(9, 2)),
+                        )
                         .hint_text("파일 또는 폴더 찾기"),
                 );
                 if input.changed() {
@@ -707,11 +714,11 @@ fn scanned_status(ui: &mut egui::Ui, quick: &QuickSearch, locations: &Locations)
     let error = current.then_some(quick.job.error.as_deref()).flatten();
     let (mut status, busy) = if available == 0 {
         (
-            "스캔한 위치 없음 · 폴더 지정 또는 내 PC 전체 선택".to_owned(),
+            "스캔한 위치 없음 · 다른 범위를 선택하세요".to_owned(),
             false,
         )
     } else if quick.text.trim().is_empty() {
-        ("입력하면 스캔한 위치에서 검색".to_owned(), false)
+        ("입력하면 바로 검색".to_owned(), false)
     } else if !current {
         ("검색 준비 중…".to_owned(), true)
     } else if quick.job.running {
@@ -752,9 +759,9 @@ fn live_status(ui: &mut egui::Ui, quick: &mut QuickSearch) {
         if running {
             "이전 검색 중지 중…".to_owned()
         } else if scope == Scope::Computer {
-            "검색을 누르면 로컬 고정 드라이브 탐색 시작".to_owned()
+            "검색을 누르면 로컬 드라이브 탐색".to_owned()
         } else {
-            "검색을 누르면 지정한 폴더 탐색 시작".to_owned()
+            "검색을 누르면 폴더 탐색 시작".to_owned()
         }
     } else if running && live.stopped {
         format!("검색 중지 중 · {count}건 발견")
@@ -766,14 +773,12 @@ fn live_status(ui: &mut egui::Ui, quick: &mut QuickSearch) {
         format!("검색 실패 · {error}")
     } else if live.coverage.limited {
         format!("표시 한도 도달 · {count}건 · 범위를 좁혀 주세요")
-    } else if live.coverage.skipped > 0 {
-        format!("검색 완료 · {count}건 · 일부 제외")
     } else {
         format!("검색 완료 · {count}건")
     };
     if live.coverage.skipped > 0 {
         status.push_str(&format!(
-            " · 접근 불가·특수 경로 {}건",
+            " · 접근 불가·특수 경로 {}건 제외",
             live.coverage.skipped
         ));
     }
@@ -1081,13 +1086,13 @@ mod tests {
         quick.set_scope(Scope::Computer);
         label(
             render(&mut quick, &locations),
-            "검색을 누르면 로컬 고정 드라이브 탐색 시작",
+            "검색을 누르면 로컬 드라이브 탐색",
         );
         quick.set_folder(search_root.clone());
         quick.text = "sample".into();
         label(
             render(&mut quick, &locations),
-            "검색을 누르면 지정한 폴더 탐색 시작",
+            "검색을 누르면 폴더 탐색 시작",
         );
         quick.start_live().unwrap();
         let active = render(&mut quick, &locations);
@@ -1112,7 +1117,7 @@ mod tests {
         let switched = render(&mut quick, &locations);
         assert!(!switched.iter().any(|label| label.starts_with("검색 실패")));
         assert!(!switched.iter().any(|label| label.starts_with("경과 ")));
-        label(switched, "검색을 누르면 로컬 고정 드라이브 탐색 시작");
+        label(switched, "검색을 누르면 로컬 드라이브 탐색");
 
         locations.start(search_root.clone()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -1123,10 +1128,7 @@ mod tests {
         }
         quick.set_scope(Scope::Scanned);
         quick.text.clear();
-        label(
-            render(&mut quick, &locations),
-            "입력하면 스캔한 위치에서 검색",
-        );
+        label(render(&mut quick, &locations), "입력하면 바로 검색");
         quick.text = "sample".into();
         finish(&mut quick, &locations);
         let completed = render(&mut quick, &locations);
@@ -1161,10 +1163,7 @@ mod tests {
         finish(&mut quick, &locations);
         let partial = render(&mut quick, &locations);
         fs::remove_dir(junction).unwrap();
-        label(
-            partial,
-            "검색 완료 · 1건 · 일부 제외 · 접근 불가·특수 경로 1건",
-        );
+        label(partial, "검색 완료 · 1건 · 접근 불가·특수 경로 1건 제외");
     }
 
     #[test]

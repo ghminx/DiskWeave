@@ -2,41 +2,41 @@ use eframe::egui::{self, Color32, Response, Ui};
 
 mod file_icons;
 
-pub const BG: Color32 = Color32::from_rgb(12, 17, 24);
-pub const SURFACE: Color32 = Color32::from_rgb(18, 26, 36);
-pub const SIDEBAR: Color32 = Color32::from_rgb(16, 24, 34);
-pub const RAISED: Color32 = Color32::from_rgb(25, 35, 48);
-pub const LINE: Color32 = Color32::from_rgb(43, 57, 72);
-pub const TEXT: Color32 = Color32::from_rgb(234, 240, 246);
-pub const MUTED: Color32 = Color32::from_rgb(167, 181, 197);
-pub const SOFT: Color32 = Color32::from_rgb(127, 145, 164);
-pub const ACCENT: Color32 = Color32::from_rgb(104, 184, 255);
-pub const SELECTED: Color32 = Color32::from_rgb(27, 48, 65);
+pub const BG: Color32 = Color32::BLACK;
+pub const SURFACE: Color32 = Color32::from_gray(24);
+pub const SIDEBAR: Color32 = Color32::from_gray(20);
+pub const RAISED: Color32 = Color32::from_gray(27);
+pub const LINE: Color32 = Color32::from_gray(48);
+pub const TEXT: Color32 = Color32::from_rgb(228, 227, 224);
+pub const MUTED: Color32 = Color32::from_gray(170);
+pub const SOFT: Color32 = Color32::from_gray(145);
+pub const ACCENT: Color32 = Color32::from_rgb(128, 183, 223);
+pub const SELECTED: Color32 = Color32::from_rgb(22, 48, 71);
 pub const ROW: f32 = 36.0;
 pub const HEADER: f32 = 36.0;
 pub const FIELD_HEIGHT: f32 = 32.0;
 pub const MAP_COLORS: [Color32; 7] = [
-    Color32::from_rgb(57, 124, 118),
-    Color32::from_rgb(61, 101, 147),
-    Color32::from_rgb(143, 106, 61),
-    Color32::from_rgb(113, 96, 149),
-    Color32::from_rgb(70, 98, 117),
-    Color32::from_rgb(83, 121, 141),
-    Color32::from_rgb(74, 137, 142),
+    Color32::from_rgb(28, 58, 77),
+    Color32::from_rgb(28, 59, 59),
+    Color32::from_rgb(53, 51, 75),
+    Color32::from_rgb(69, 54, 36),
+    Color32::from_rgb(50, 58, 73),
+    Color32::from_rgb(62, 47, 62),
+    Color32::from_rgb(38, 58, 46),
 ];
 
 pub fn dialog_frame() -> egui::Frame {
     egui::Frame::new()
-        .fill(Color32::from_rgb(15, 31, 48))
-        .stroke(egui::Stroke::new(1.0, Color32::from_rgb(52, 93, 125)))
+        .fill(SIDEBAR)
+        .stroke(egui::Stroke::new(1.0, Color32::from_gray(66)))
         .corner_radius(12.0)
         .inner_margin(18.0)
 }
 
 pub fn dialog_card() -> egui::Frame {
     egui::Frame::new()
-        .fill(Color32::from_rgb(19, 40, 60))
-        .stroke(egui::Stroke::new(1.0, Color32::from_rgb(51, 78, 103)))
+        .fill(RAISED)
+        .stroke(egui::Stroke::new(1.0, LINE))
         .corner_radius(8.0)
         .inner_margin(10.0)
 }
@@ -45,7 +45,7 @@ pub fn dialog_action(label: &str, destructive: bool) -> egui::Button<'_> {
     let (fill, text) = if destructive {
         (Color32::from_rgb(166, 50, 64), TEXT)
     } else {
-        (Color32::from_rgb(76, 209, 236), BG)
+        (ACCENT, BG)
     };
     egui::Button::new(egui::RichText::new(label).color(text).strong())
         .fill(fill)
@@ -76,8 +76,7 @@ pub fn dialog_heading(ui: &mut Ui, title: &str, folder: bool, destructive: bool)
                 egui::Stroke::new(1.4, color),
             );
         } else {
-            ui.painter()
-                .rect_filled(badge, 7.0, Color32::from_rgb(22, 63, 85));
+            ui.painter().rect_filled(badge, 7.0, SELECTED);
             icon(ui, badge.shrink2(egui::vec2(8.0, 0.0)), folder);
         }
         ui.heading(title);
@@ -142,17 +141,21 @@ pub fn apply(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
     let mut visuals = egui::Visuals::dark();
     visuals.panel_fill = BG;
-    visuals.extreme_bg_color = Color32::from_rgb(14, 22, 32);
+    visuals.window_fill = SIDEBAR;
+    visuals.window_stroke = egui::Stroke::new(1.0, LINE);
+    visuals.extreme_bg_color = Color32::from_gray(10);
     visuals.override_text_color = Some(TEXT);
     visuals.weak_text_color = Some(SOFT);
     visuals.widgets.inactive.bg_fill = RAISED;
     visuals.widgets.inactive.weak_bg_fill = RAISED;
     visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, LINE);
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(34, 47, 62);
-    visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(34, 47, 62);
+    visuals.widgets.hovered.bg_fill = Color32::from_gray(40);
+    visuals.widgets.hovered.weak_bg_fill = visuals.widgets.hovered.bg_fill;
     visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, ACCENT);
     visuals.widgets.active.bg_fill = SELECTED;
-    visuals.selection.bg_fill = Color32::from_rgb(33, 56, 76);
+    visuals.widgets.open.bg_fill = RAISED;
+    visuals.widgets.open.weak_bg_fill = RAISED;
+    visuals.selection.bg_fill = SELECTED;
     visuals.selection.stroke = egui::Stroke::new(1.0, ACCENT);
     visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, LINE);
     for widget in [
@@ -244,8 +247,7 @@ pub fn cell(ui: &mut Ui, width: f32, value: &str, right: bool) -> Response {
 
 pub fn header_cell(ui: &mut Ui, width: f32, value: &str, right: bool) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, HEADER), egui::Sense::hover());
-    ui.painter()
-        .rect_filled(rect, 0.0, Color32::from_rgb(21, 30, 40));
+    ui.painter().rect_filled(rect, 0.0, RAISED);
     ui.painter().line_segment(
         [rect.left_bottom(), rect.right_bottom()],
         egui::Stroke::new(1.0, LINE),
@@ -301,14 +303,7 @@ pub fn icon(ui: &Ui, rect: egui::Rect, folder: bool) {
     };
     ui.painter().add(egui::Shape::line(
         points,
-        egui::Stroke::new(
-            1.2,
-            if folder {
-                Color32::from_rgb(130, 189, 235)
-            } else {
-                MUTED
-            },
-        ),
+        egui::Stroke::new(1.2, if folder { ACCENT } else { MUTED }),
     ));
 }
 
@@ -359,20 +354,12 @@ pub fn row(
     if selected || response.hovered() {
         ui.painter().set(
             background,
-            egui::Shape::rect_filled(
-                rect,
-                0.0,
-                if selected {
-                    SELECTED
-                } else {
-                    Color32::from_rgb(19, 35, 48)
-                },
-            ),
+            egui::Shape::rect_filled(rect, 0.0, if selected { SELECTED } else { SIDEBAR }),
         );
     }
     ui.painter().line_segment(
         [rect.left_bottom(), rect.right_bottom()],
-        egui::Stroke::new(1.0, Color32::from_rgb(29, 41, 53)),
+        egui::Stroke::new(1.0, LINE),
     );
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -475,8 +462,16 @@ pub fn title_control(ui: &mut Ui, name: &str) -> Response {
                 let v = egui::vec2(a.cos(), a.sin());
                 p.line_segment([c + v * 4.0, c + v * 6.0], stroke);
             }
+            if name == "설정 !" {
+                p.circle_filled(
+                    c + egui::vec2(8.0, -6.0),
+                    2.0,
+                    Color32::from_rgb(244, 181, 87),
+                );
+            }
         }
     }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), name));
     response.on_hover_text(name)
 }
 

@@ -239,61 +239,123 @@ impl ResultsUi {
                 context.matches.is_some(),
                 !context.sources.is_empty(),
             ];
-            dialog("파일 목록 내보내기",ctx,440.0).vscroll(false).open(&mut open).show(ctx, |ui| {
-                ui.spacing_mut().item_spacing.y=6.0;
-                egui::ScrollArea::vertical().id_salt("export_body").max_height((ctx.content_rect().height()-if matches!(self.job.status,Status::Idle){200.0}else{280.0}).max(100.0)).show(ui,|ui| {
-                ui.strong("저장 범위");
-                for (index, label) in ["현재 폴더와 하위 항목", "현재 분석 대상 전체", "현재 검색 결과", "모든 분석 위치"].into_iter().enumerate() {
-                    if ui.add_enabled(available[index], egui::RadioButton::new(self.scope == index, label)).clicked() {
-                        self.scope = index;
-                    }
-                }
-                if self.scope < 2 {
-                    if let Some(source) = context.selected.and_then(|id| context.sources.get(id)) {
-                        let folder = if self.scope == 0 { context.folder.unwrap_or(0) } else { 0 };
-                        let path = source.scan.folders[folder].path.display().to_string();
-                        ui.add(egui::Label::new(&path).truncate()).on_hover_text(path);
-                    }
-                }
-                ui.add_space(8.0);
-                ui.strong("CSV");
-                ui.small("이 창을 열었을 때의 결과를 저장합니다. 확인하지 못한 값은 빈칸으로 표시합니다.");
-                if context.sources.iter().any(|s|s.scan.error_count>0 || s.scan.metadata_error_count>0) {
-                    ui.colored_label(egui::Color32::YELLOW,"일부 항목을 읽지 못한 분석 결과입니다.");
-                }
-                ui.small("폴더 크기에 하위 항목이 포함됩니다.");
-                });
-                self.status(ui);
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    if ui.add_enabled(available[self.scope.min(3)] && !self.busy(), egui::Button::new(egui::RichText::new("저장 위치 선택…").color(crate::ui_style::BG)).fill(crate::ui_style::ACCENT)).clicked() {
-                        let (sources, scope) = match self.scope {
-                            0 => (&context.sources, ExportScope::Folder {
-                                source: context.selected.unwrap(),
-                                folder: context.folder.unwrap(),
-                            }),
-                            1 => (&context.sources, ExportScope::Location(context.selected.unwrap())),
-                            2 => {
-                                let (sources, hits) = context.matches.as_ref().unwrap();
-                                (sources, ExportScope::Matches(hits.clone()))
+            dialog("CSV 내보내기", ctx, 440.0)
+                .vscroll(false)
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    egui::ScrollArea::vertical()
+                        .id_salt("export_body")
+                        .max_height(
+                            (ctx.content_rect().height()
+                                - if matches!(self.job.status, Status::Idle) {
+                                    200.0
+                                } else {
+                                    280.0
+                                })
+                            .max(100.0),
+                        )
+                        .show(ui, |ui| {
+                            ui.strong("저장 범위");
+                            for (index, label) in [
+                                "현재 폴더와 하위 항목",
+                                "현재 분석 대상 전체",
+                                "현재 검색 결과",
+                                "모든 분석 위치",
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                if ui
+                                    .add_enabled(
+                                        available[index],
+                                        egui::RadioButton::new(self.scope == index, label),
+                                    )
+                                    .clicked()
+                                {
+                                    self.scope = index;
+                                }
                             }
-                            _ => (&context.sources, ExportScope::All),
-                        };
-                        self.destination(Draft::Export{sources:sources.clone(),scope},"csv","DiskWeave.csv");
-                        self.export_open = false;
-                    }
-                    if ui.button("닫기").clicked() { self.export_open = false; }
+                            if self.scope < 2 {
+                                if let Some(source) =
+                                    context.selected.and_then(|id| context.sources.get(id))
+                                {
+                                    let folder = if self.scope == 0 {
+                                        context.folder.unwrap_or(0)
+                                    } else {
+                                        0
+                                    };
+                                    let path =
+                                        source.scan.folders[folder].path.display().to_string();
+                                    ui.add(egui::Label::new(&path).truncate())
+                                        .on_hover_text(path);
+                                }
+                            }
+                            if context
+                                .sources
+                                .iter()
+                                .any(|s| s.scan.error_count > 0 || s.scan.metadata_error_count > 0)
+                            {
+                                ui.colored_label(
+                                    egui::Color32::YELLOW,
+                                    "일부 항목을 읽지 못한 분석 결과입니다.",
+                                );
+                            }
+                            ui.weak("미확인 값은 빈칸입니다. 폴더 크기는 하위 항목을 포함합니다.");
+                        });
+                    self.status(ui);
+                    crate::ui_style::dialog_footer(ui, |ui| {
+                        if ui
+                            .add_enabled(
+                                available[self.scope.min(3)] && !self.busy(),
+                                crate::ui_style::dialog_action("저장 위치 선택…", false),
+                            )
+                            .on_hover_text("이 창을 열었을 때의 결과를 저장합니다.")
+                            .clicked()
+                        {
+                            let (sources, scope) = match self.scope {
+                                0 => (
+                                    &context.sources,
+                                    ExportScope::Folder {
+                                        source: context.selected.unwrap(),
+                                        folder: context.folder.unwrap(),
+                                    },
+                                ),
+                                1 => (
+                                    &context.sources,
+                                    ExportScope::Location(context.selected.unwrap()),
+                                ),
+                                2 => {
+                                    let (sources, hits) = context.matches.as_ref().unwrap();
+                                    (sources, ExportScope::Matches(hits.clone()))
+                                }
+                                _ => (&context.sources, ExportScope::All),
+                            };
+                            self.destination(
+                                Draft::Export {
+                                    sources: sources.clone(),
+                                    scope,
+                                },
+                                "csv",
+                                "DiskWeave.csv",
+                            );
+                            self.export_open = false;
+                        }
+                        if ui.button("닫기").clicked() {
+                            self.export_open = false;
+                        }
+                    });
                 });
-            });
             self.export_open &= open && !ctx.input(|i| i.key_pressed(egui::Key::Escape));
         }
         if self.compare_open {
             let mut open = true;
             dialog("분석 결과 비교", ctx, 480.0)
+                .default_height(265.0)
                 .open(&mut open)
                 .show(ctx, |ui| {
                     ui.spacing_mut().item_spacing.y = 6.0;
-                    ui.label("같은 경로의 전체 분석 결과 두 개를 선택하세요.");
+                    ui.weak("같은 경로의 전체 분석 결과 두 개를 선택하세요.");
                     for before in [true, false] {
                         ui.label(if before {
                             "기준 결과"
@@ -304,44 +366,49 @@ impl ResultsUi {
                             .as_ref()
                             .map(|p| p.display().to_string())
                             .unwrap_or_else(|| "선택한 파일 없음".into());
-                        ui.horizontal(|ui| {
-                            ui.add(egui::Label::new(&label).truncate())
-                                .on_hover_text(label);
-                            if ui
-                                .add_enabled(!self.busy(), egui::Button::new("찾아보기…"))
-                                .clicked()
-                            {
-                                self.choose(move || {
-                                    rfd::FileDialog::new()
-                                        .set_title(if before {
-                                            "기준 결과 선택"
-                                        } else {
-                                            "새 결과 선택"
-                                        })
-                                        .add_filter("DiskWeave 분석 결과", &["dwsnap"])
-                                        .pick_file()
-                                        .map(|p| {
-                                            if before {
-                                                Picked::Before(p)
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                if ui
+                                    .add_enabled(!self.busy(), egui::Button::new("찾아보기…"))
+                                    .clicked()
+                                {
+                                    self.choose(move || {
+                                        rfd::FileDialog::new()
+                                            .set_title(if before {
+                                                "기준 결과 선택"
                                             } else {
-                                                Picked::After(p)
-                                            }
-                                        })
-                                        .unwrap_or(Picked::Cancelled)
-                                });
-                            }
-                        });
+                                                "새 결과 선택"
+                                            })
+                                            .add_filter("DiskWeave 분석 결과", &["dwsnap"])
+                                            .pick_file()
+                                            .map(|p| {
+                                                if before {
+                                                    Picked::Before(p)
+                                                } else {
+                                                    Picked::After(p)
+                                                }
+                                            })
+                                            .unwrap_or(Picked::Cancelled)
+                                    });
+                                }
+                                ui.with_layout(
+                                    egui::Layout::left_to_right(egui::Align::Center),
+                                    |ui| {
+                                        ui.add(egui::Label::new(&label).truncate())
+                                            .on_hover_text(label);
+                                    },
+                                );
+                            },
+                        );
                     }
-                    ui.small("경로, 크기, 날짜 등 파일 정보를 비교합니다.");
                     self.status(ui);
-                    ui.horizontal(|ui| {
+                    crate::ui_style::dialog_footer(ui, |ui| {
                         if ui
                             .add_enabled(
                                 self.before.is_some() && self.after.is_some() && !self.busy(),
-                                egui::Button::new(
-                                    egui::RichText::new("비교 시작").color(crate::ui_style::BG),
-                                )
-                                .fill(crate::ui_style::ACCENT),
+                                crate::ui_style::dialog_action("비교 시작", false),
                             )
                             .clicked()
                         {

@@ -161,8 +161,9 @@ impl DuplicateUi {
             } else if ui
                 .add_enabled(
                     !context.blocked && !context.archived,
-                    egui::Button::new("검사 시작"),
+                    crate::ui_style::dialog_action("검사 시작", false),
                 )
+                .on_hover_text("기본 파일 내용을 비교합니다. 파일을 자동으로 삭제하지 않습니다.")
                 .clicked()
             {
                 self.error = match self.request(context).and_then(|(sources, scope, label)| {
@@ -181,9 +182,6 @@ impl DuplicateUi {
                 );
             }
         });
-        if !compact || job.report.is_none() {
-            ui.small("파일 내용을 읽어 비교합니다 · 기본 파일 내용 기준 · 자동 삭제 없음");
-        }
         if context.archived {
             ui.weak("저장된 결과에서는 검사할 수 없습니다");
         }
@@ -221,8 +219,10 @@ impl DuplicateUi {
             );
         }
         let Some(report) = &job.report else {
-            ui.add_space(12.0);
-            ui.weak("검사를 시작하면 내용이 같은 파일을 그룹으로 표시합니다");
+            if !job.running() && !context.archived && !context.blocked && self.error.is_none() {
+                ui.add_space(8.0);
+                ui.weak("내용이 같은 파일을 찾습니다. 자동으로 삭제하지 않습니다.");
+            }
             return (opened, analyze);
         };
         if self.revision != Some(job.revision) {
@@ -238,7 +238,7 @@ impl DuplicateUi {
             self.rebuild(report);
         }
         if job.previous {
-            ui.weak("이전 검사 결과 — 현재 진행 중인 검사의 부분 결과가 아닙니다");
+            ui.weak("이전 검사 결과");
         }
         ui.add(egui::Label::new(format!("결과 범위: {}", job.report_label)).truncate())
             .on_hover_text(&job.report_label);
@@ -248,12 +248,7 @@ impl DuplicateUi {
             report.links.len(),
             report.empty,
             report.issues.len()
-        )).truncate()).on_hover_text("중복 그룹은 기본 파일 내용 전체의 BLAKE3 해시가 같은 별도 파일입니다. 하드 링크는 같은 파일을 가리키는 여러 경로이며 하나의 파일로 계산합니다. 대체 데이터 스트림(ADS)과 권한은 비교 범위에서 제외됩니다.");
-        if !compact {
-            ui.small(
-                "검사 당시 결과이며 이후 파일이 바뀔 수 있습니다. ADS·권한 등은 비교하지 않습니다.",
-            );
-        }
+        )).truncate()).on_hover_text("검사 당시의 기본 파일 내용 전체를 BLAKE3로 비교합니다. 하드 링크는 같은 파일을 가리키는 여러 경로입니다. ADS와 권한은 비교하지 않습니다.");
         if report.sources.iter().any(|s| s.scan.error_count > 0) {
             ui.weak("원래 분석에 누락된 항목이 있습니다. 모든 파일을 검사한 결과는 아닙니다.");
         }

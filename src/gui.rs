@@ -424,8 +424,6 @@ impl DiskWeaveApp {
                         self.preview_view.previous = !self.preview_view.previous;
                     }
                 });
-                ui.add_space(6.0);
-                ui.small("현재까지 확인한 용량입니다. 스캔이 끝나면 크기순으로 정렬됩니다.");
             });
     }
     fn preview_tree(&mut self, ui: &mut egui::Ui) {
@@ -462,7 +460,7 @@ impl DiskWeaveApp {
                             rect,
                             6.0,
                             if view.selected == id {
-                                egui::Color32::from_rgb(34, 53, 72)
+                                crate::ui_style::SELECTED
                             } else {
                                 crate::ui_style::RAISED
                             },
@@ -568,7 +566,7 @@ impl DiskWeaveApp {
                         ui.allocate_exact_size(egui::vec2(width, 42.0), egui::Sense::click());
                     if view.selected == id || response.hovered() {
                         ui.painter()
-                            .rect_filled(rect, 0.0, egui::Color32::from_rgb(26, 47, 63));
+                            .rect_filled(rect, 0.0, crate::ui_style::SELECTED);
                     }
                     ui.painter().hline(
                         rect.x_range(),
@@ -646,15 +644,25 @@ impl DiskWeaveApp {
         {
             ui.add(egui::Label::new(folder.path.display().to_string()).wrap());
             ui.separator();
-            crate::ui_style::property(ui, "상태", folder.state().label());
+            let state = folder.state();
+            crate::ui_style::property(ui, "상태", state.label());
             let size = SizeDisplay::new(folder.bytes);
             ui.label(size.text).on_hover_text(size.exact);
-            crate::ui_style::property(ui, "확인한 파일", &format!("{}개", folder.files));
-            crate::ui_style::property(ui, "확인한 하위 폴더", &format!("{}개", folder.folders));
+            crate::ui_style::property(
+                ui,
+                "확인한 파일",
+                &format!("{}개", crate::ui_style::count(folder.files)),
+            );
+            crate::ui_style::property(
+                ui,
+                "확인한 하위 폴더",
+                &format!("{}개", crate::ui_style::count(folder.folders)),
+            );
+            if matches!(state, crate::scanner::preview::State::Partial) {
+                ui.add_space(8.0);
+                ui.weak("접근할 수 없거나 정보를 읽지 못한 항목이 있습니다.");
+            }
         }
-        ui.add_space(12.0);
-        ui.small("일부 누락에는 접근할 수 없거나 상세 정보를 읽지 못한 항목이 포함됩니다.");
-        ui.small("파일 목록·통계·할당 크기·공간 지도는 스캔 완료 후 확인할 수 있습니다.");
     }
     fn file_blocked(&self) -> bool {
         self.file_ui.blocked(&self.file_job)
@@ -2263,20 +2271,8 @@ impl DiskWeaveApp {
         }
         match self.scan.status() {
             ScanStatus::Idle => "대기 중".into(),
-            ScanStatus::Running => {
-                let counts = self.scan.progress().expect("진행 중 스캔");
-                let seconds = self.scan.elapsed().unwrap_or_default().as_secs_f64();
-                format!(
-                    "파일·폴더 확인 중 · 파일 {} · 폴더 {} · {seconds:.1}초 · 동시 작업 {}개",
-                    counts.files_scanned,
-                    counts.folders_scanned,
-                    self.scan.parallelism().workers()
-                )
-            }
-            ScanStatus::Cancelling => format!(
-                "취소 중 · {:.1}초",
-                self.scan.elapsed().unwrap_or_default().as_secs_f64()
-            ),
+            ScanStatus::Running => format!("동시 작업 {}개", self.scan.parallelism().workers()),
+            ScanStatus::Cancelling => "스캔 취소 중".into(),
             ScanStatus::Completed => self
                 .scan
                 .completed()
@@ -2350,13 +2346,11 @@ impl DiskWeaveApp {
                     ui.small("조회 전용");
                 }
                 if self.archive_record.is_none() {
-                    let label =
-                        if self.settings_error.is_some() || self.desktop_settings_error.is_some() {
-                            "설정 !"
-                        } else {
-                            "설정"
-                        };
-                    if ui.button(label).clicked() {
+                    let has_error =
+                        self.settings_error.is_some() || self.desktop_settings_error.is_some();
+                    if crate::ui_style::title_control(ui, if has_error { "설정 !" } else { "설정" })
+                        .clicked()
+                    {
                         self.open_settings(ui.ctx());
                     }
                 }
@@ -2519,20 +2513,14 @@ impl DiskWeaveApp {
             if ui
                 .add_enabled(
                     editable || matches!(self.scan.status(), ScanStatus::Running),
-                    egui::Button::new(
-                        egui::RichText::new(if self.scan.is_running() {
+                    crate::ui_style::dialog_action(
+                        if self.scan.is_running() {
                             "스캔 취소"
                         } else {
                             "스캔 시작"
-                        })
-                        .color(egui::Color32::from_rgb(6, 17, 27))
-                        .strong(),
+                        },
+                        false,
                     )
-                    .fill(egui::Color32::from_rgb(56, 154, 236))
-                    .stroke(egui::Stroke::new(
-                        1.0,
-                        egui::Color32::from_rgb(75, 166, 237),
-                    ))
                     .min_size(egui::vec2(scan_width, height)),
                 )
                 .clicked()
@@ -2661,22 +2649,24 @@ impl DiskWeaveApp {
                 "스캔 대기"
             };
             ui.small(state);
-            let mut size_text = if preview.is_some() {
-                    format!("{} · 계산 중", size.text)
-                } else if errors > 0 {
+            if has_results {
+                let mut size_text = if errors > 0 {
                     format!("{} · 일부", size.text)
                 } else {
                     size.text
                 };
-            if let Some(note) = size_note {
-                size_text.push_str(" · ");
-                size_text.push_str(note);
+                if let Some(note) = size_note {
+                    size_text.push_str(" · ");
+                    size_text.push_str(note);
+                }
+                ui.label(egui::RichText::new(size_text).size(12.0)).on_hover_text(size.exact);
+                ui.small(format!("파일 {}개", crate::ui_style::count(files)));
+                ui.small(format!("폴더 {}개", crate::ui_style::count(folders)));
             }
-            ui.label(egui::RichText::new(size_text).size(12.0)).on_hover_text(size.exact);
-            ui.small(format!("파일 {}개", crate::ui_style::count(files)));
-            ui.small(format!("폴더 {}개", crate::ui_style::count(folders)));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.small(format!("{elapsed:.2}초"));
+                if has_results || self.scan.is_running() {
+                    ui.small(format!("{elapsed:.2}초"));
+                }
                 if errors > 0 {
                     ui.menu_button(egui::RichText::new(format!("수집 누락 {errors}건 · 상세")).color(egui::Color32::from_rgb(235,194,120)), |ui| {
                         ui.set_max_width(560.0);
@@ -2709,7 +2699,6 @@ impl DiskWeaveApp {
         }
         let Some(source) = self.source() else {
             ui.add_space(15.0);
-            ui.weak("  스캔 후 폴더가 표시됩니다");
             return;
         };
         if self.locations_view.global_mode {
@@ -2775,7 +2764,7 @@ impl DiskWeaveApp {
                             rect,
                             6.0,
                             if selected {
-                                egui::Color32::from_rgb(34, 53, 72)
+                                crate::ui_style::SELECTED
                             } else {
                                 crate::ui_style::RAISED
                             },
@@ -2978,7 +2967,6 @@ impl DiskWeaveApp {
                         ui.spacing_mut().button_padding = egui::vec2(6.0, 3.0);
                         ui.spacing_mut().interact_size.y = 24.0;
                         let (Some(source), Some(explorer)) = (self.source(), &self.explorer) else {
-                            ui.weak("스캔 후 폴더가 표시됩니다.");
                             return;
                         };
                         let folder = explorer.folder();
@@ -3068,13 +3056,13 @@ impl DiskWeaveApp {
                                     .add(
                                         egui::Button::new(egui::RichText::new(label).color(
                                             if self.tab == tab {
-                                                egui::Color32::from_rgb(165, 217, 255)
+                                                crate::ui_style::TEXT
                                             } else {
                                                 crate::ui_style::MUTED
                                             },
                                         ))
                                         .fill(if self.tab == tab {
-                                            egui::Color32::from_rgb(33, 56, 76)
+                                            crate::ui_style::SELECTED
                                         } else {
                                             egui::Color32::TRANSPARENT
                                         })
@@ -3235,7 +3223,7 @@ impl DiskWeaveApp {
         }
         let Some(source) = self.source() else {
             egui::Frame::new().inner_margin(24).show(ui, |ui| {
-                ui.weak("선택한 경로에서 ‘스캔 시작’을 누르면 파일과 폴더가 표시됩니다");
+                ui.weak("드라이브나 폴더를 선택해 스캔을 시작하세요.");
             });
             return;
         };
@@ -3529,7 +3517,9 @@ impl DiskWeaveApp {
 
         let target = self.selection_target();
         let Some((id, generation, item)) = target else {
-            ui.weak("파일이나 폴더를 선택하면 상세 정보가 표시됩니다.");
+            if self.source().is_some() {
+                ui.weak("항목을 선택하면 상세 정보가 표시됩니다.");
+            }
             if let Some(output) = &self.statistics.output {
                 allocation_summary(ui, &output.stats);
             }
@@ -3658,7 +3648,6 @@ impl DiskWeaveApp {
                     type_chart(ui, &output.stats);
                     allocation_summary(ui, &output.stats);
                 }
-                ui.small("크기 필터와 공간 지도는 파일 크기를 기준으로 표시합니다.");
             });
     }
     fn map_panel(&mut self, ui: &mut egui::Ui) {
@@ -3697,10 +3686,8 @@ impl DiskWeaveApp {
             ),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                ui.strong(egui::RichText::new("공간 지도").size(12.0));
-                if width > 1050.0 {
-                    ui.small("사각형 크기는 파일 용량에 비례합니다");
-                }
+                ui.strong(egui::RichText::new("공간 지도").size(12.0))
+                    .on_hover_text("사각형 크기는 파일 용량에 비례합니다.");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
                         .button(if self.map_collapsed {
@@ -3897,7 +3884,7 @@ impl eframe::App for DiskWeaveApp {
             .exact_size(panels.header)
             .frame(
                 egui::Frame::new()
-                    .fill(egui::Color32::from_rgb(16, 23, 32))
+                    .fill(surface())
                     .inner_margin(egui::Margin::symmetric(12, 4)),
             )
             .show(ui, |ui| {
@@ -3921,7 +3908,7 @@ impl eframe::App for DiskWeaveApp {
                     )
                     .on_hover_text(record.scan.folders[0].path.display().to_string());
                     ui.small(format!(
-                        "스캔 {} ~ {} · 자동으로 다시 스캔하지 않습니다.",
+                        "스캔 {} ~ {}",
                         crate::local_date::display(Some(record.started)),
                         crate::local_date::display(Some(record.finished))
                     ));
@@ -3952,9 +3939,6 @@ impl eframe::App for DiskWeaveApp {
                 ui.spacing_mut().interact_size.y = 18.0;
                 ui.spacing_mut().item_spacing.x = 12.0;
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    if self.scan.is_running() {
-                        crate::ui_style::activity_indicator(ui);
-                    }
                     let status = self.status();
                     let status_width = (ui.available_width() * 0.40).min(500.0);
                     ui.scope(|ui| {
@@ -3962,13 +3946,19 @@ impl eframe::App for DiskWeaveApp {
                         ui.add(egui::Label::new(egui::RichText::new(&status).small()).truncate())
                     })
                     .inner
-                    .on_hover_text(format!(
-                        "{status}\n{}",
-                        self.scan
-                            .active_path()
-                            .map(|p| p.display().to_string())
-                            .unwrap_or_default()
-                    ));
+                    .on_hover_ui(|ui| {
+                        ui.label(&status);
+                        if let Some(path) = self.scan.active_path() {
+                            ui.label(path.display().to_string());
+                        }
+                        if let Some(progress) = self.scan.progress() {
+                            ui.label(format!(
+                                "파일 {}개 · 폴더 {}개",
+                                crate::ui_style::count(progress.files_scanned),
+                                crate::ui_style::count(progress.folders_scanned),
+                            ));
+                        }
+                    });
                     if let Some(report) = self
                         .scan
                         .completed()
@@ -3986,9 +3976,10 @@ impl eframe::App for DiskWeaveApp {
                     } else {
                         self.source().into_iter().collect()
                     };
-                    let errors: u64 = sources.iter().map(|s| s.scan.error_count).sum();
                     let skipped: u64 = sources.iter().map(|s| s.scan.skipped_reparse_points).sum();
-                    ui.small(format!("수집 누락 {errors}건 · 특수 경로 제외 {skipped}"));
+                    if skipped > 0 {
+                        ui.small(format!("특수 경로 {skipped}개 제외"));
+                    }
                     if !sources.is_empty() {
                         let detailed = sources.iter().filter(|s| s.scan.detailed).count();
                         ui.small(if detailed == sources.len() {
@@ -4028,9 +4019,6 @@ impl eframe::App for DiskWeaveApp {
                                 results.unknown_dates
                             ));
                         }
-                    }
-                    if errors > 0 {
-                        ui.colored_label(egui::Color32::YELLOW, "일부 누락");
                     }
                     let excluded = self
                         .scan
@@ -4262,6 +4250,17 @@ mod session_tests {
         })
     }
 
+    fn settings_icon_center(frame: &egui::FullOutput) -> egui::Pos2 {
+        frame
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Circle(circle) if circle.radius == 4.0 => Some(circle.center),
+                _ => None,
+            })
+            .expect("제목줄 설정 아이콘")
+    }
+
     fn click_at(
         draw: &mut impl FnMut(Vec<egui::Event>) -> egui::FullOutput,
         pos: egui::Pos2,
@@ -4388,6 +4387,35 @@ mod session_tests {
     }
 
     #[test]
+    fn comparison_dialog_keeps_both_inputs_and_actions_visible() {
+        let ctx = egui::Context::default();
+        crate::ui_style::apply(&ctx);
+        let mut results = crate::results_ui::ResultsUi::default();
+        results.compare_open = true;
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(760.0, 500.0),
+            )),
+            ..Default::default()
+        };
+        let mut draw = |time| {
+            ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    ..raw.clone()
+                },
+                |_| results.windows(&ctx, &crate::results_ui::ExportContext::default()),
+            )
+        };
+        draw(0.0).textures_delta.clear();
+        let frame = draw(1.0);
+        for label in ["기준 결과", "새 결과", "비교 시작", "닫기"] {
+            assert!(visible_text(&frame, label).is_some(), "{label}");
+        }
+    }
+
+    #[test]
     fn scan_summary_shows_a_moving_bar_until_the_scan_finishes() {
         let fixture = crate::duplicates::tests::Fixture::new();
         std::fs::write(fixture.0.join("sample.txt"), b"test").unwrap();
@@ -4424,7 +4452,10 @@ mod session_tests {
                 })
             };
 
-            assert!(marker(&draw(&app, 0.0)).is_none());
+            let idle = draw(&app, 0.0);
+            assert!(marker(&idle).is_none());
+            assert!(visible_text(&idle, "스캔 대기").is_some());
+            assert!(visible_text(&idle, "파일 0개").is_none());
             app.scan.start(fixture.0.clone()).unwrap();
             let first = draw(&app, 0.25);
             let first_bar = marker(&first).expect("스캔 중 가로 진행 막대");
@@ -4440,6 +4471,7 @@ mod session_tests {
             }
             let completed = draw(&app, 1.0);
             assert!(visible_text(&completed, "분석 완료").is_some());
+            assert!(visible_text(&completed, "파일 1개").is_some());
             assert!(marker(&completed).is_none());
 
             app.scan.start(fixture.0.clone()).unwrap();
@@ -4560,13 +4592,13 @@ mod session_tests {
                 frame
             };
             let frame = draw(Vec::new());
-            let button = visible_text(&frame, "설정").expect("제목줄 설정");
+            let button = settings_icon_center(&frame);
             assert!(
-                button.left() > width - 220.0 && button.center().y < 36.0,
+                button.x > width - 220.0 && (button.y - 18.0).abs() <= 1.0,
                 "{button:?}, 창 너비 {width}, 배율 {scale}"
             );
             assert!(visible_text(&frame, "빠른 검색 · 별도 창").is_none());
-            click_at(&mut draw, button.center());
+            click_at(&mut draw, button);
             let frame = draw(Vec::new());
             let name = visible_text(&frame, "스캔 동시 작업").unwrap();
             let value = visible_text(&frame, "자동").unwrap();
@@ -4622,8 +4654,8 @@ mod session_tests {
             frame
         };
         let mut draw = |events| frame_for(&mut app, events);
-        let settings = visible_text(&draw(Vec::new()), "설정").expect("제목줄 설정");
-        click_at(&mut draw, settings.center());
+        let settings = settings_icon_center(&draw(Vec::new()));
+        click_at(&mut draw, settings);
         let frame = draw(Vec::new());
         for label in [
             "스캔 및 갱신",
@@ -5390,19 +5422,16 @@ mod session_tests {
     }
 
     #[test]
-    fn scan_status_shows_counts_and_worker_limit_until_cancelled() {
+    fn scan_status_shows_worker_limit_until_cancelled() {
         let fixture = crate::duplicates::tests::Fixture::new();
         let mut app = DiskWeaveApp::new();
         app.scan
             .configure_parallelism(crate::scanner::Parallelism::Two)
             .unwrap();
         app.scan.start(fixture.0.clone()).unwrap();
-        let message = app.status();
-        assert!(message.starts_with("파일·폴더 확인 중 · 파일 "));
-        assert!(message.contains(" · 폴더 "));
-        assert!(message.ends_with("초 · 동시 작업 2개"));
+        assert_eq!(app.status(), "동시 작업 2개");
         app.scan.cancel();
-        assert!(app.status().starts_with("취소 중 · "));
+        assert_eq!(app.status(), "스캔 취소 중");
 
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while app.scan.is_running() {

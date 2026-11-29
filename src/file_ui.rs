@@ -410,17 +410,7 @@ impl FileUi {
                                         }
                                     }
                                 }
-                                Kind::Recycle => {
-                                    ui.add(
-                                        egui::Label::new(
-                                            egui::RichText::new(
-                                                "폴더는 하위 항목까지 함께 이동합니다.",
-                                            )
-                                            .color(MUTED),
-                                        )
-                                        .wrap(),
-                                    );
-                                }
+                                Kind::Recycle => {}
                                 Kind::Rename | Kind::Folder => {
                                     ui.strong(if d.kind == Kind::Rename {
                                         "새 이름"
@@ -479,7 +469,11 @@ impl FileUi {
                     matches!(plan.action, Action::Recycle),
                 );
             } else {
-                ui.heading(job.phase.label());
+                if job.phase == crate::file_job::Phase::Idle {
+                    ui.weak("진행 중인 작업이 없습니다.");
+                } else {
+                    ui.heading(job.phase.label());
+                }
             }
             if let Some(error) = &job.error {
                 ui.add(egui::Label::new(error).wrap());
@@ -707,7 +701,6 @@ impl FileUi {
                             ui.separator();
                         }
                     });
-                ui.small("파일 작업 결과와 분석 목록 갱신 상태는 별도로 표시됩니다.");
             }
         };
         if confirming {
@@ -729,6 +722,7 @@ impl FileUi {
                 .frame(dialog_frame())
                 .scroll([false, true])
                 .default_width(width)
+                .default_height(140.0)
                 .max_width(width)
                 .max_height((ctx.content_rect().height() - 70.0).max(260.0))
                 .resizable(true)

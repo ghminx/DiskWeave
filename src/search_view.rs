@@ -600,8 +600,7 @@ impl SearchView {
                             egui::vec2(self.widths.get(column), height),
                             egui::Sense::click(),
                         );
-                        ui.painter()
-                            .rect_filled(rect, 0.0, egui::Color32::from_rgb(21, 30, 40));
+                        ui.painter().rect_filled(rect, 0.0, crate::ui_style::RAISED);
                         ui.painter().line_segment(
                             [rect.left_bottom(), rect.right_bottom()],
                             egui::Stroke::new(1.0, crate::ui_style::LINE),
