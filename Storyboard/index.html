@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DiskWeave · 리디자인 스토리보드</title>
+  <link rel="icon" href="../assets/brand/diskweave-icon.png">
+  <link rel="stylesheet" href="styles.css">
+  <script src="storyboard.js" defer></script>
+</head>
+<body>
+  <header class="studio-header">
+    <a class="brand" href="#explorer"><img src="../assets/brand/diskweave-icon.png" alt=""><span>Disk<span class="brand-blue">Weave</span></span></a>
+    <span class="studio-name">리디자인 스토리보드</span>
+    <span class="demo-status"><i></i> 예시 데이터</span>
+  </header>
+  <div class="studio">
+    <aside class="scene-sidebar">
+      <h2>화면 목록</h2>
+      <nav id="scenes" aria-label="스토리보드 화면"></nav>
+    </aside>
+    <main class="stage">
+      <header class="scene-heading">
+        <div><h1 id="scene-title">폴더·파일 탐색</h1><p id="scene-description"></p></div>
+        <button class="reset" data-action="reset">시연 초기화</button>
+      </header>
+      <section id="app" class="app" aria-label="DiskWeave 시연 화면"></section>
+      <footer class="scene-footer">
+        <p id="scene-guide"></p>
+        <div class="pager">
+          <button id="previous" data-action="previous" aria-label="이전 화면">←</button>
+          <span id="page-number"></span>
+          <button id="next" data-action="next" aria-label="다음 화면">→</button>
+        </div>
+      </footer>
+      <div id="toast" class="toast" role="status" hidden></div>
+    </main>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+</body>
+</html>
