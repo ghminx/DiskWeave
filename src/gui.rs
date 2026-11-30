@@ -2272,6 +2272,16 @@ impl DiskWeaveApp {
         }
         match self.scan.status() {
             ScanStatus::Idle => "대기 중".into(),
+            ScanStatus::Running if !self.show_preview() => {
+                if let Some(progress) = self.scan.progress() {
+                    return format!(
+                        "이번 스캔 · 파일 {}개 · 폴더 {}개",
+                        crate::ui_style::count(progress.files_scanned),
+                        crate::ui_style::count(progress.folders_scanned),
+                    );
+                }
+                format!("동시 작업 {}개", self.scan.parallelism().workers())
+            }
             ScanStatus::Running => format!("동시 작업 {}개", self.scan.parallelism().workers()),
             ScanStatus::Cancelling => "스캔 취소 중".into(),
             ScanStatus::Completed => self
@@ -2614,19 +2624,6 @@ impl DiskWeaveApp {
             .iter()
             .any(|s| self.scan.get(s.id).is_some_and(|e| e.stale));
         let size_note = self.size_note(&sources);
-        let size = if !has_results {
-            SizeDisplay {
-                text: "—".into(),
-                exact: "아직 스캔하지 않았습니다".into(),
-            }
-        } else if let Ok(bytes) = u64::try_from(bytes) {
-            SizeDisplay::new(bytes)
-        } else {
-            SizeDisplay {
-                text: "용량 합계 초과".into(),
-                exact: format!("{bytes} B"),
-            }
-        };
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 22.0;
             ui.spacing_mut().interact_size.y = 22.0;
@@ -2653,6 +2650,14 @@ impl DiskWeaveApp {
             };
             ui.small(state);
             if has_results {
+                let size = if let Ok(bytes) = u64::try_from(bytes) {
+                    SizeDisplay::new(bytes)
+                } else {
+                    SizeDisplay {
+                        text: "용량 합계 초과".into(),
+                        exact: format!("{bytes} B"),
+                    }
+                };
                 let mut size_text = if errors > 0 {
                     format!("{} · 일부", size.text)
                 } else {
@@ -5446,6 +5451,8 @@ mod session_tests {
             .unwrap();
         app.scan.start(fixture.0.clone()).unwrap();
         assert_eq!(app.status(), "동시 작업 2개");
+        app.preview_view.previous = true;
+        assert!(app.status().starts_with("이번 스캔 · 파일 "));
         app.scan.cancel();
         assert_eq!(app.status(), "스캔 취소 중");
 

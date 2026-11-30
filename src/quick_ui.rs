@@ -314,13 +314,6 @@ impl QuickUi {
                 let width = ui.available_width() - if manual { 76.0 } else { 0.0 };
                 let input = ui.add(
                     crate::ui_style::text_field(&mut quick.text, width)
-                        .frame(
-                            egui::Frame::new()
-                                .fill(ui.visuals().extreme_bg_color)
-                                .stroke(egui::Stroke::new(1.0, crate::ui_style::LINE))
-                                .corner_radius(6.0)
-                                .inner_margin(egui::Margin::symmetric(9, 2)),
-                        )
                         .hint_text("파일 또는 폴더 찾기"),
                 );
                 if input.changed() {
@@ -759,7 +752,7 @@ fn live_status(ui: &mut egui::Ui, quick: &mut QuickSearch) {
         if running {
             "이전 검색 중지 중…".to_owned()
         } else if scope == Scope::Computer {
-            "검색을 누르면 로컬 드라이브 탐색".to_owned()
+            "검색 시 로컬 고정 드라이브 탐색".to_owned()
         } else {
             "검색을 누르면 폴더 탐색 시작".to_owned()
         }
@@ -1086,7 +1079,7 @@ mod tests {
         quick.set_scope(Scope::Computer);
         label(
             render(&mut quick, &locations),
-            "검색을 누르면 로컬 드라이브 탐색",
+            "검색 시 로컬 고정 드라이브 탐색",
         );
         quick.set_folder(search_root.clone());
         quick.text = "sample".into();
@@ -1117,7 +1110,7 @@ mod tests {
         let switched = render(&mut quick, &locations);
         assert!(!switched.iter().any(|label| label.starts_with("검색 실패")));
         assert!(!switched.iter().any(|label| label.starts_with("경과 ")));
-        label(switched, "검색을 누르면 로컬 드라이브 탐색");
+        label(switched, "검색 시 로컬 고정 드라이브 탐색");
 
         locations.start(search_root.clone()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);

@@ -415,6 +415,14 @@ pub fn title_control(ui: &mut Ui, name: &str) -> Response {
             },
         );
     }
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect.shrink(1.0),
+            4.0,
+            egui::Stroke::new(1.0, ACCENT),
+            egui::StrokeKind::Inside,
+        );
+    }
     let c = rect.center();
     let stroke = egui::Stroke::new(1.3, TEXT);
     let p = ui.painter();
@@ -687,6 +695,42 @@ pub fn scope_button(ui: &mut Ui, label: &str, width: f32) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_icon_shows_keyboard_focus_and_accepts_enter() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        let mut activated = false;
+        let mut draw = |key: Option<egui::Key>| {
+            let events = key
+                .map(|key| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                })
+                .into_iter()
+                .collect();
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| activated |= title_control(ui, "설정").clicked(),
+            );
+            output.textures_delta.clear();
+            output
+        };
+        draw(None);
+        draw(Some(egui::Key::Tab));
+        let focused = draw(None);
+        assert!(focused.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Rect(rect) if rect.stroke.color == ACCENT)
+        }));
+        draw(Some(egui::Key::Enter));
+        assert!(activated);
+    }
 
     #[test]
     fn text_field_and_scope_share_a_centered_control_row() {
