@@ -9,10 +9,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ghminx/DiskWeave/releases/download/v0.1.9/DiskWeave-0.1.9-windows-x64-preview.zip"><strong>Download for Windows</strong></a>
+  <a href="https://github.com/ghminx/DiskWeave/releases/download/v0.1.10/DiskWeave-0.1.10-windows-x64-preview.zip"><strong>Download for Windows</strong></a>
   · <a href="#getting-started">Getting Started</a>
   · <a href="docs/portable-readme.md">User Guide</a>
-  · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v0.1.9">Release Notes</a>
+  · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v0.1.10">Release Notes</a>
 </p>
 
 <p align="center"><sub>Windows 10/11 x64 · 설치 없이 실행하는 Portable ZIP</sub></p>
@@ -27,7 +27,7 @@
 2. 드라이브나 폴더를 고르고 **스캔 시작**을 누르면 폴더별 용량과 파일 수가 나옵니다.
 3. 파일을 찾으려면 목록 위 검색칸에 이름이나 경로를 입력하세요. 아직 스캔하지 않은 곳은 **다른 폴더 지정** 또는 **내 PC 전체**를 고른 뒤 검색을 시작하면 됩니다. 결과는 같은 목록에 나옵니다.
 
-다른 앱을 쓰는 중에도 검색이 필요하다면 우측 상단 **설정**에서 전역 단축키를 켜세요. 기본 조합은 `Ctrl+Alt+Space`이며, 누르면 작은 검색창이 열립니다.
+다른 앱을 쓰는 중에도 검색이 필요하다면 우측 상단 **톱니바퀴**를 눌러 설정에서 전역 단축키를 켜세요. 기본 조합은 `Ctrl+Alt+Space`이며, 누르면 작은 검색창이 열립니다.
 
 ## What You Can Do
 
@@ -40,7 +40,9 @@
 
 ## Preview Notes
 
-v0.1.9는 개발 PC에서 ZIP을 풀어 실행과 재시작을 확인한 프리뷰입니다. 다른 Windows PC에서의 실행은 아직 확인하지 않았습니다. 실행 파일은 미서명 상태이며, Windows 11의 Smart App Control 설정에 따라 실행이 차단될 수 있습니다. [v0.1.9 릴리스 노트](https://github.com/ghminx/DiskWeave/releases/tag/v0.1.9)
+v0.1.10에서는 검정 테마로 화면을 정리하고, 검색 범위와 스캔 진행 상태를 더 분명히 표시합니다. 파일을 복사하거나 이동하는 동안에는 작업 창 하단에서 바로 취소할 수 있습니다. CSV는 스캔 결과를 기준으로 내보냅니다.
+
+개발 PC에서 검증한 프리뷰입니다. 다른 Windows PC에서의 실행은 아직 확인하지 않았습니다. 실행 파일은 미서명 상태이며, Windows 11의 Smart App Control 설정에 따라 실행이 차단될 수 있습니다. [v0.1.10 릴리스 노트](https://github.com/ghminx/DiskWeave/releases/tag/v0.1.10)
 
 ## Build from Source
 
