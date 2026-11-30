@@ -460,6 +460,7 @@ impl FileUi {
         let mut confirm = false;
         let mut cancel = false;
         let confirming = job.phase == crate::file_job::Phase::Confirming;
+        let working = job.working();
         let mut contents = |ui: &mut egui::Ui| {
             if let Some(plan) = &job.plan {
                 dialog_heading(
@@ -478,7 +479,7 @@ impl FileUi {
             if let Some(error) = &job.error {
                 ui.add(egui::Label::new(error).wrap());
             }
-            if job.working() {
+            if working {
                 let p = job.progress();
                 ui.horizontal(|ui| {
                     crate::ui_style::activity_indicator(ui);
@@ -500,8 +501,6 @@ impl FileUi {
                         )),
                     );
                 }
-                cancel = ui.button("남은 작업 취소").clicked();
-                ui.small("이미 완료한 변경은 유지됩니다.");
             }
             if let Some(plan) = &mut job.plan {
                 if plan.items.len() > 1 {
@@ -712,7 +711,7 @@ impl FileUi {
                 });
             cancel |= modal.should_close();
         } else {
-            egui::Window::new("파일 작업")
+            let cancel_from_status = egui::Window::new("파일 작업")
                 .id(egui::Id::unique("file_operation_status"))
                 .open(&mut open)
                 .default_pos(egui::pos2(
@@ -720,14 +719,29 @@ impl FileUi {
                     (ctx.content_rect().height() - 300.0).max(20.0) * 0.5,
                 ))
                 .frame(dialog_frame())
-                .scroll([false, true])
+                .scroll([false, !working])
                 .default_width(width)
-                .default_height(140.0)
+                .default_height(if working { 220.0 } else { 140.0 })
                 .max_width(width)
                 .max_height((ctx.content_rect().height() - 70.0).max(260.0))
                 .resizable(true)
                 .collapsible(false)
-                .show(ctx, contents);
+                .show(ctx, |ui| {
+                    if working {
+                        let footer_height = ui.spacing().interact_size.y + 36.0;
+                        egui::ScrollArea::vertical()
+                            .max_height((ui.available_height() - footer_height).max(26.0))
+                            .show(ui, contents);
+                        ui.small("이미 완료한 변경은 유지됩니다.");
+                        dialog_footer(ui, |ui| ui.button("남은 작업 취소").clicked())
+                    } else {
+                        contents(ui);
+                        false
+                    }
+                })
+                .and_then(|window| window.inner)
+                .unwrap_or(false);
+            cancel |= cancel_from_status;
         }
         if cancel || (!open && job.busy()) {
             job.cancel();

@@ -180,10 +180,52 @@ impl Drop for Controller {
 mod tests {
     use super::*;
     use crate::file_ops::{Action, Request};
+    use eframe::egui;
     use std::{
         fs,
         time::{Duration, Instant},
     };
+
+    #[test]
+    fn active_file_job_keeps_cancel_visible_with_long_progress_details() {
+        let (_sender, receiver) = mpsc::channel();
+        let mut job = Controller::default();
+        job.phase = Phase::Running;
+        job.receiver = Some(receiver);
+        *job.progress.lock().unwrap() = Progress {
+            current: std::path::PathBuf::from(format!("C:\\fixture\\{}.bin", "sample-".repeat(40))),
+            completed: 1,
+            total: 2,
+            bytes_done: 1024,
+            bytes_total: 2048,
+        };
+        let ctx = egui::Context::default();
+        crate::ui_style::apply(&ctx);
+        let mut view = crate::file_ui::FileUi {
+            visible: true,
+            ..Default::default()
+        };
+        for time in [0.0, 1.0] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(760.0, 500.0),
+                )),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut frame = ctx.run_ui(input, |_| view.show(&ctx, &mut job));
+            frame.textures_delta.clear();
+            if time == 1.0 {
+                assert!(frame.shapes.iter().any(|shape| {
+                    matches!(&shape.shape, egui::Shape::Text(text)
+                        if text.galley.text() == "남은 작업 취소"
+                            && shape.clip_rect.contains_rect(text.visual_bounding_rect()))
+                }));
+            }
+        }
+    }
+
     #[test]
     fn background_file_jobs_require_confirmation_and_reject_duplicate_starts() {
         let root = std::env::temp_dir().join(format!("diskweave-file-job-{}", std::process::id()));
