@@ -74,12 +74,15 @@ const summary = (root) => {
   return { size: rows.reduce((bytes, row) => bytes + (row.folder ? 0 : row.size), 0), files: rows.filter((row) => !row.folder).length, dirs: rows.filter((row) => row.folder).length };
 };
 const preferences = { refresh: true, workers: "자동", global: false, shortcut: "Ctrl + Alt + Space", background: false, map: true };
-let data, state, draft, timer, toastTimer, pending, snapshotCount;
+let data, state, draft, timer, toastTimer, pending, snapshots;
 
 function initialize() {
   data = sample.map((row) => ({ ...row }));
   state = { folder: home, root: home, scanPath: home, selected: "", tab: "files", query: "", scope: "folder", searchFolder: path("D:", "Downloads"), history: [home], index: 0, largeFirst: true, folders: [home], split: "", settings: { ...preferences }, map: true, duplicate: false, scanned: true, elapsed: "7.18초", drive: "D:" };
-  snapshotCount = 2;
+  snapshots = [
+    snapshot("2026-11-23 · Workspace", home, data.filter((row) => row.name !== "보고서.pdf")),
+    snapshot("2026-11-29 · Workspace", home, data),
+  ];
 }
 
 const scene = () => scenes.find((item) => item[0] === location.hash.slice(1)) || scenes[0];
@@ -158,7 +161,12 @@ function rowsMarkup(rows) {
       row.date + '</td><td>' + (state.query ? escape(row.parent) : row.folder ? number(row.files) : "—") + '</td></tr>').join("") + '</tbody></table></div>';
 }
 function analyticsMarkup() {
-  if (state.tab === "largest") return rowsMarkup(data.filter((row) => !row.folder && row.parent.startsWith(home)).sort((a, b) => b.size - a.size).slice(0, 6));
+  if (state.tab === "largest") {
+    const top = data.filter((row) => !row.folder && inTree(row.parent, state.root))
+      .sort((a, b) => b.size - a.size).slice(0, 6);
+    if (!state.largeFirst) top.sort((a, b) => a.size - b.size);
+    return rowsMarkup(top);
+  }
   if (state.tab === "extensions") return '<div class="analytics">' + [[".mp4", 53, "8.4 GiB"], [".zip", 40, "6.4 GiB"], [".psd", 5, "820 MiB"], [".pdf", 2, "24.8 MiB"]].map(([type, percent, bytes]) =>
     '<div class="extension-row"><strong>' + type + '</strong><span class="ratio"><i style="width:' + percent + '%"></i></span><span>' + bytes + '</span></div>').join("") + '</div>';
   if (state.tab === "duplicates") return '<div class="analytics">' + (state.duplicate ?
@@ -187,6 +195,7 @@ function splitMarkup() {
 function renderApp() {
   const logo = '<img src="../assets/brand/diskweave-icon.png" alt=""><span>Disk<span class="brand-blue">Weave</span></span>';
   const totals = summary(state.root);
+  const rootFolders = data.filter((row) => row.folder && row.parent === state.root);
   const stats = [["disk", "분석 완료", size(totals.size)], ["file", "파일", number(totals.files) + "개"], ["folder", "폴더", number(totals.dirs) + "개"], ["clock", "소요 시간", state.elapsed]];
   $("#app").innerHTML = '<div class="app-title"><div class="app-brand">' + logo + '</div><div class="toolbar">' +
     button(icon("search") + "빠른 검색", "quick") + button(icon("settings") + "설정", "settings") + '</div></div>' +
@@ -194,13 +203,13 @@ function renderApp() {
     '</div>' + input("scan-path", state.scanPath, "스캔 대상") + button("폴더 선택", "pick") + button("스캔 시작", "scan-confirm", "primary") + '</div>' +
     '<div class="stats">' + stats.map(([mark, label, value]) => '<div class="stat"><div class="stat-icon">' + icon(mark) + '</div><div><span>' + label + '</span><strong>' + value + '</strong></div></div>').join("") + '</div>' +
     '<div class="workspace"><aside class="tree"><div class="pane-title">폴더 탐색</div><div class="tree-items">' +
-    button(icon("folder") + '<span class="folder-name">Workspace</span>', "folder", "tree-row" + (state.folder === home ? " selected" : ""), 'data-folder="' + escape(home) + '"') +
-    folders.map((folder) => button(icon("folder") + '<span class="folder-name">' + folder.name + '</span><span class="folder-size">' + size(folder.size) + '</span>', "folder", "tree-row child" + (state.folder === path(home, folder.name) ? " selected" : ""), 'data-folder="' + escape(path(home, folder.name)) + '"')).join("") +
+    button(icon("folder") + '<span class="folder-name">' + escape(namePart(state.root) || state.root) + '</span>', "folder", "tree-row" + (state.folder === state.root ? " selected" : ""), 'data-folder="' + escape(state.root) + '"') +
+    rootFolders.map((folder) => button(icon("folder") + '<span class="folder-name">' + escape(folder.name) + '</span><span class="folder-size">' + size(folder.size) + '</span>', "folder", "tree-row child" + (state.folder === key(folder) ? " selected" : ""), 'data-folder="' + escape(key(folder)) + '"')).join("") +
     '</div></aside><section class="list-pane" aria-label="폴더와 파일 목록">' +
     (state.folders.length > 1 ? '<div class="folder-tabs">' + state.folders.map((position) => button(escape(namePart(position)), "folder", state.folder === position ? "active" : "", 'data-folder="' + escape(position) + '"')).join("") + button("탭 닫기", "close-tab") + '</div>' : "") +
     '<div class="pathbar">' + button("←", "back", "", 'aria-label="뒤로"' + (state.index === 0 ? " disabled" : "")) +
     button("→", "forward", "", 'aria-label="앞으로"' + (state.index >= state.history.length - 1 ? " disabled" : "")) +
-    button("↑", "up", "", 'aria-label="상위 폴더"' + (state.folder === home ? " disabled" : "")) +
+    button("↑", "up", "", 'aria-label="상위 폴더"' + (state.folder === state.root ? " disabled" : "")) +
     '<span class="path" title="' + escape(state.folder) + '">' + escape(state.folder) + '</span></div>' +
     '<div class="panel-tabs" aria-label="분석 화면">' + [["files", "폴더·파일"], ["largest", "대용량 파일"], ["extensions", "확장자"], ["duplicates", "중복 파일"]].map(([tab, label]) =>
       button(label, "tab", state.tab === tab ? "active" : "", 'data-tab="' + tab + '" aria-pressed="' + (state.tab === tab) + '"')).join("") + '</div>' +
@@ -211,7 +220,9 @@ function renderApp() {
     '<div class="list-grid' + (state.split ? ' has-split' : '') + '"><div id="rows">' + analyticsMarkup() + '</div>' + splitMarkup() + '</div><div class="list-status"><span id="row-status"></span>' + button("선택 항목 작업 ⌄", "menu") + '</div></section>' +
     '<aside class="detail" id="detail">' + detailMarkup() + '</aside></div>' +
     '<section class="map"><div class="map-head">' + icon("map") + '<strong>공간 지도</strong>' + button(state.map ? "접기 ↑" : "펼치기 ↓", "map") +
-    '</div>' + (state.map ? '<div class="map-tiles">' + folders.map((folder) => button('<strong>' + folder.name + '</strong><small>' + size(folder.size) + '</small>', "folder", "tile", 'data-folder="' + escape(path(home, folder.name)) + '" style="--tile:' + folder.color + '"')).join("") + '</div>' : "") + '</section>';
+    '</div>' + (state.map ? '<div class="map-tiles">' + (rootFolders.length ? rootFolders.map((folder) =>
+      button('<strong>' + escape(folder.name) + '</strong><small>' + size(folder.size) + '</small>', "folder", "tile", 'data-folder="' + escape(key(folder)) + '" style="--tile:' + (folder.color || "#1a5880") + '"')).join("") :
+      '<p class="empty">표시할 하위 폴더가 없습니다.</p>') + '</div>' : "") + '</section>';
   if (state.progress || !state.scanned) {
     $(".stats").hidden = true;
     if (state.progress) {
@@ -255,6 +266,9 @@ function renderScene() {
   closeDialog();
   state.progress = false;
   state.scanned = !["start", "scan"].includes(current[0]);
+  state.root = home;
+  state.folders = [home];
+  state.split = "";
   closeMenu();
   state.history = [home];
   state.index = 0;
@@ -349,7 +363,11 @@ function scanRun() {
       state.scanned = true;
       state.progress = false;
       state.elapsed = "6.0초";
-      navigate(state.root);
+      state.folders = [state.root];
+      state.split = "";
+      state.history = [state.root];
+      state.index = 0;
+      navigate(state.root, false);
       renderApp();
     }
   }, 300);
@@ -381,7 +399,7 @@ function transferConfirm() {
     error.hidden = false;
     return;
   }
-  const conflict = data.some((row) => row.parent === destination && row.name === pending.source.name);
+  const conflict = nameTaken(destination, pending.source.name);
   pending.destination = destination;
   const copy = pending.operation === "copy";
   showDialog(copy ? "복사 확인" : "이동 확인", "copy",
@@ -392,6 +410,21 @@ function transferConfirm() {
 function extension(name) {
   const dot = name.lastIndexOf(".");
   return dot > 0 && dot < name.length - 1 ? name.slice(dot) : "";
+}
+function nameTaken(parent, name) {
+  const target = path(parent, name).toLowerCase();
+  return data.some((row) => key(row).toLowerCase() === target);
+}
+function copyName(source, destination) {
+  const suffix = source.folder ? "" : extension(source.name);
+  const stem = suffix ? source.name.slice(0, -suffix.length) : source.name;
+  let index = 1;
+  let name;
+  do {
+    name = stem + (index === 1 ? " (사본)" : " (사본 " + index + ")") + suffix;
+    index++;
+  } while (nameTaken(destination, name));
+  return name;
 }
 function resolvedName(value) {
   return value && !extension(value) && !value.endsWith(".") ? value + pending.extension : value;
@@ -436,14 +469,19 @@ function quickSearch() {
   $("#quick-query").focus();
 }
 function results() {
-  showDialog("결과 저장·비교", "save", card("Workspace", "현재 분석 위치") +
+  showDialog("결과 저장·비교", "save", card(state.root, "현재 분석 위치") +
     '<div class="control-grid">' + button("스냅샷 저장", "snapshot-save") + button("스냅샷 비교", "snapshot-compare") + '</div>' +
-    '<p class="notice">저장된 예시 스냅샷 ' + snapshotCount + '개</p>', button("닫기", "close") + button("CSV 내보내기", "csv", "primary"));
+    '<p class="notice">저장된 예시 스냅샷 ' + snapshots.length + '개</p>', button("닫기", "close") + button("CSV 내보내기", "csv", "primary"));
+}
+function snapshot(label, root, rows) {
+  return { label, root, rows: new Map(rows.filter((row) => inTree(row.parent, root))
+    .map((row) => [key(row), { ...row }])) };
 }
 function snapshotCompare() {
+  const choices = (selected) => snapshots.map((entry, index) => option(index, escape(entry.label), selected)).join("");
   showDialog("스냅샷 비교", "chart",
-    '<label>기준 결과 <select id="snapshot-old"><option>2026-11-23 · Workspace</option><option>2026-11-29 · Workspace</option></select></label>' +
-    '<label>새 결과 <select id="snapshot-new"><option>2026-11-29 · Workspace</option><option>2026-11-23 · Workspace</option></select></label><p id="compare-error" class="notice" role="alert" hidden>서로 다른 시점을 선택하세요.</p>',
+    '<label>기준 결과 <select id="snapshot-old">' + choices(0) + '</select></label>' +
+    '<label>새 결과 <select id="snapshot-new">' + choices(1) + '</select></label><p id="compare-error" class="notice" role="alert" hidden></p>',
     button("뒤로", "results") + button("비교", "compare-run", "primary"));
 }
 function csv() {
@@ -489,7 +527,7 @@ document.addEventListener("click", (event) => {
       closeMenu(); navigate(position); renderApp(); break;
     }
     case "close-tab":
-      state.folders = state.folders.filter((position) => position !== state.folder || position === home);
+      state.folders = state.folders.filter((position) => position !== state.folder || position === state.root);
       navigate(state.folders[0]); renderApp(); break;
     case "split":
       state.split = item()?.folder ? key(item()) : path(home, "Archive");
@@ -543,7 +581,7 @@ document.addEventListener("click", (event) => {
       const { operation, source, destination } = pending;
       const collision = $("#collision")?.value;
       if (collision === "skip") { closeDialog(); status("건너뛰었습니다."); break; }
-      const newName = collision === "keep" ? source.name + " (사본)" : source.name;
+      const newName = collision === "keep" ? copyName(source, destination) : source.name;
       const previous = key(source);
       const descendants = source.folder ? data.filter((row) => row.parent === previous || row.parent.startsWith(previous + slash)) : [];
       const target = { ...source, name: newName, parent: destination };
@@ -572,12 +610,28 @@ document.addEventListener("click", (event) => {
       break;
     }
     case "results": closeMenu(); results(); break;
-    case "snapshot-save": snapshotCount += 1; results(); break;
+    case "snapshot-save":
+      snapshots.push(snapshot("저장 " + (snapshots.length - 1) + " · " + state.root, state.root, data));
+      results(); break;
     case "snapshot-compare": snapshotCompare(); break;
     case "compare-run": {
-      if ($("#snapshot-old").value === $("#snapshot-new").value) { $("#compare-error").hidden = false; break; }
-      const reverse = $("#snapshot-old").value.includes("11-29");
-      showDialog("비교 결과", "chart", card(reverse ? "−12.4 MiB" : "+12.4 MiB", "두 시점의 용량 변화") + '<p class="notice">추가 1개 · 삭제 1개 · 변경 2개</p>',
+      const before = snapshots[$("#snapshot-old").value];
+      const after = snapshots[$("#snapshot-new").value];
+      if (before === after || before.root !== after.root) {
+        const error = $("#compare-error");
+        error.textContent = before === after ? "서로 다른 시점을 선택하세요." : "같은 분석 위치의 스냅샷을 선택하세요.";
+        error.hidden = false;
+        break;
+      }
+      const bytes = (entry) => Array.from(entry.rows.values()).reduce((total, row) => total + (row.folder ? 0 : row.size), 0);
+      const delta = bytes(after) - bytes(before);
+      const added = [...after.rows.keys()].filter((key) => !before.rows.has(key)).length;
+      const removed = [...before.rows.keys()].filter((key) => !after.rows.has(key)).length;
+      const changed = [...after.rows].filter(([key, row]) => {
+        const old = before.rows.get(key);
+        return old && (old.size !== row.size || old.date !== row.date || old.folder !== row.folder);
+      }).length;
+      showDialog("비교 결과", "chart", card((delta > 0 ? "+" : delta < 0 ? "−" : "") + size(Math.abs(delta)), "두 시점의 용량 변화") + '<p class="notice">추가 ' + added + '개 · 삭제 ' + removed + '개 · 변경 ' + changed + '개</p>',
         button("다시 비교", "snapshot-compare") + button("닫기", "close", "primary")); break;
     }
     case "csv": csv(); break;
@@ -635,7 +689,8 @@ document.addEventListener("change", (event) => {
 });
 document.addEventListener("dblclick", (event) => {
   const row = event.target.closest("[data-row]");
-  const entry = row ? data.find((file) => key(file) === row.dataset.row) : item();
+  if (!row) return;
+  const entry = data.find((file) => key(file) === row.dataset.row);
   if (!entry) return;
   if (entry.folder) { navigate(key(entry)); renderApp(); }
   else status("파일 열기 시연 · " + entry.name);
