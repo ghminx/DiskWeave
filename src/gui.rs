@@ -1613,7 +1613,7 @@ impl DiskWeaveApp {
         let selected = sources
             .iter()
             .position(|s| Some(s.id) == self.scan.selected_id());
-        let matches = if !self.search.input.is_active() {
+        let matches = if self.inline_search.visible || !self.search.input.is_active() {
             None
         } else if self.locations_view.global_mode {
             self.locations_view
@@ -1639,6 +1639,7 @@ impl DiskWeaveApp {
                 .map(Explorer::folder)
                 .filter(|_| !self.locations_view.global_mode),
             matches,
+            direct_search: self.inline_search.visible,
         }
     }
     fn start_open(&mut self, request: OpenRequest) {
@@ -2467,13 +2468,15 @@ impl DiskWeaveApp {
                                 .filter(|_| !self.locations_view.global_mode)
                                 .map(|c| Arc::new(c.saved_result()));
                             let available = !self.scan.snapshots().is_empty();
-                            self.results.menu(
+                            if self.results.menu(
                                 ui,
                                 self.scan.is_running() || self.file_blocked(),
                                 record,
                                 available,
                                 self.archive_record.is_some(),
-                            );
+                            ) {
+                                self.results.open_export(self.export_context());
+                            }
                         });
                     });
                 },
@@ -4129,22 +4132,7 @@ impl eframe::App for DiskWeaveApp {
                 ui.set_max_height(panels.body.max(0.0));
                 self.folder_workspace(ui);
             });
-        if self.results.export_open && self.results.export_context.is_none() {
-            let context = self.export_context();
-            self.results.scope = if self.search.input.is_active() && context.matches.is_some() {
-                2
-            } else if self.locations_view.global_mode {
-                3
-            } else {
-                0
-            };
-            self.results.export_context = Some(context);
-        }
-        let export_context = self.results.export_context.take().unwrap_or_default();
-        self.results.windows(ui.ctx(), &export_context);
-        if self.results.export_open {
-            self.results.export_context = Some(export_context);
-        }
+        self.results.windows(ui.ctx());
         if let Some(paths) = self.file_ui.copy_requested.take() {
             let paths = paths.unwrap_or_else(|| self.copy_selection_paths());
             self.input_error = crate::path_copy::copy_to_clipboard(ui.ctx(), &paths)
@@ -4405,7 +4393,7 @@ mod session_tests {
                     time: Some(time),
                     ..raw.clone()
                 },
-                |_| results.windows(&ctx, &crate::results_ui::ExportContext::default()),
+                |_| results.windows(&ctx),
             )
         };
         draw(0.0).textures_delta.clear();
@@ -4713,6 +4701,34 @@ mod session_tests {
         );
         assert!(app.settings_draft.is_some());
         assert!(!app.quick.visible);
+    }
+
+    #[test]
+    fn export_does_not_offer_hidden_scan_hits_during_direct_search() {
+        let fixture = crate::duplicates::tests::Fixture::new();
+        std::fs::write(fixture.0.join("scanned-needle.txt"), [1]).unwrap();
+        let mut app = DiskWeaveApp::new();
+        app.scan.start(fixture.0.clone()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while app.scan.is_running() {
+            app.sync_scan();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        app.search.input.text = "needle".into();
+        app.search
+            .job
+            .submit(app.source().unwrap().scan, app.search.input.clone(), 0);
+        while !app.search.job.poll() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(app.export_context().matches.unwrap().1.len(), 1);
+
+        app.choose_main_search_scope(ScopeChoice::Direct(crate::quick_search::Scope::Folder));
+        let context = app.export_context();
+        assert!(context.matches.is_none());
+        assert_eq!(context.sources.len(), 1);
     }
 
     #[test]

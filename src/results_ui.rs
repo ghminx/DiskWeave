@@ -16,6 +16,53 @@ pub struct ExportContext {
     pub selected: Option<usize>,
     pub folder: Option<usize>,
     pub matches: Option<(Vec<Snapshot>, Vec<Hit>)>,
+    pub direct_search: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExportSelection {
+    Folder,
+    Location,
+    Matches,
+    All,
+}
+
+struct ExportDraft {
+    context: ExportContext,
+    selection: ExportSelection,
+}
+
+impl ExportContext {
+    fn scope(&self, selection: ExportSelection) -> Option<(&[Snapshot], ExportScope)> {
+        match selection {
+            ExportSelection::Folder => Some((
+                &self.sources,
+                ExportScope::Folder {
+                    source: self.selected?,
+                    folder: self.folder?,
+                },
+            )),
+            ExportSelection::Location => {
+                Some((&self.sources, ExportScope::Location(self.selected?)))
+            }
+            ExportSelection::Matches => {
+                let (sources, hits) = self.matches.as_ref()?;
+                Some((sources, ExportScope::Matches(hits.clone())))
+            }
+            ExportSelection::All => {
+                (!self.sources.is_empty()).then_some((&self.sources, ExportScope::All))
+            }
+        }
+    }
+
+    fn allows(&self, selection: ExportSelection) -> bool {
+        match selection {
+            ExportSelection::Folder => self.selected.is_some() && self.folder.is_some(),
+            ExportSelection::Location => self.selected.is_some(),
+            ExportSelection::Matches => self.matches.is_some(),
+            ExportSelection::All => !self.sources.is_empty(),
+        }
+    }
 }
 enum Draft {
     Save(Arc<SavedScan>),
@@ -51,11 +98,9 @@ enum Picked {
 }
 #[derive(Default)]
 pub struct ResultsUi {
-    pub export_context: Option<ExportContext>,
+    export: Option<ExportDraft>,
     pub job: Documents,
-    pub export_open: bool,
     pub compare_open: bool,
-    pub scope: usize,
     pub before: Option<PathBuf>,
     pub after: Option<PathBuf>,
     chooser: Option<Receiver<Picked>>,
@@ -85,6 +130,23 @@ fn dialog(title: &'static str, ctx: &egui::Context, width: f32) -> egui::Window<
         .collapsible(false)
 }
 impl ResultsUi {
+    pub fn open_export(&mut self, context: ExportContext) {
+        if self.export.is_some() {
+            return;
+        }
+        let selection = [
+            ExportSelection::Matches,
+            ExportSelection::Folder,
+            ExportSelection::Location,
+            ExportSelection::All,
+        ]
+        .into_iter()
+        .find(|&selection| context.allows(selection));
+        if let Some(selection) = selection {
+            self.export = Some(ExportDraft { context, selection });
+        }
+    }
+
     pub fn busy(&self) -> bool {
         self.job.running() || self.chooser.is_some() || self.overwrite.is_some()
     }
@@ -157,14 +219,15 @@ impl ResultsUi {
         record: Option<Arc<SavedScan>>,
         available: bool,
         archived: bool,
-    ) {
+    ) -> bool {
+        let mut export_requested = false;
         ui.add_enabled_ui(!scanning && !self.busy(), |ui| {
             ui.menu_button("결과", |ui| {
                 if ui
                     .add_enabled(available, egui::Button::new("내보내기…"))
                     .clicked()
                 {
-                    self.export_open = true;
+                    export_requested = true;
                     ui.close();
                 }
                 if ui
@@ -199,6 +262,7 @@ impl ResultsUi {
                 }
             });
         });
+        export_requested
     }
     pub fn status(&mut self, ui: &mut egui::Ui) {
         if self.job.running() {
@@ -230,15 +294,11 @@ impl ResultsUi {
             }
         }
     }
-    pub fn windows(&mut self, ctx: &egui::Context, context: &ExportContext) {
-        if self.export_open {
+    pub fn windows(&mut self, ctx: &egui::Context) {
+        if let Some(mut draft) = self.export.take() {
             let mut open = true;
-            let available = [
-                context.selected.is_some() && context.folder.is_some(),
-                context.selected.is_some(),
-                context.matches.is_some(),
-                !context.sources.is_empty(),
-            ];
+            let context = &draft.context;
+            let mut close = false;
             dialog("CSV 내보내기", ctx, 440.0)
                 .vscroll(false)
                 .open(&mut open)
@@ -257,30 +317,33 @@ impl ResultsUi {
                         )
                         .show(ui, |ui| {
                             ui.strong("저장 범위");
-                            for (index, label) in [
-                                "현재 폴더와 하위 항목",
-                                "현재 분석 대상 전체",
-                                "현재 검색 결과",
-                                "모든 분석 위치",
-                            ]
-                            .into_iter()
-                            .enumerate()
-                            {
+                            if context.direct_search {
+                                ui.weak("직접 검색 중에는 스캔한 위치만 내보낼 수 있습니다.");
+                            }
+                            for (selection, label) in [
+                                (ExportSelection::Folder, "현재 폴더와 하위 항목"),
+                                (ExportSelection::Location, "현재 분석 대상 전체"),
+                                (ExportSelection::Matches, "현재 검색 결과"),
+                                (ExportSelection::All, "모든 분석 위치"),
+                            ] {
                                 if ui
                                     .add_enabled(
-                                        available[index],
-                                        egui::RadioButton::new(self.scope == index, label),
+                                        context.allows(selection),
+                                        egui::RadioButton::new(draft.selection == selection, label),
                                     )
                                     .clicked()
                                 {
-                                    self.scope = index;
+                                    draft.selection = selection;
                                 }
                             }
-                            if self.scope < 2 {
+                            if matches!(
+                                draft.selection,
+                                ExportSelection::Folder | ExportSelection::Location
+                            ) {
                                 if let Some(source) =
                                     context.selected.and_then(|id| context.sources.get(id))
                                 {
-                                    let folder = if self.scope == 0 {
+                                    let folder = if draft.selection == ExportSelection::Folder {
                                         context.folder.unwrap_or(0)
                                     } else {
                                         0
@@ -307,46 +370,33 @@ impl ResultsUi {
                     crate::ui_style::dialog_footer(ui, |ui| {
                         if ui
                             .add_enabled(
-                                available[self.scope.min(3)] && !self.busy(),
+                                context.allows(draft.selection) && !self.busy(),
                                 crate::ui_style::dialog_action("저장 위치 선택…", false),
                             )
                             .on_hover_text("이 창을 열었을 때의 결과를 저장합니다.")
                             .clicked()
                         {
-                            let (sources, scope) = match self.scope {
-                                0 => (
-                                    &context.sources,
-                                    ExportScope::Folder {
-                                        source: context.selected.unwrap(),
-                                        folder: context.folder.unwrap(),
-                                    },
-                                ),
-                                1 => (
-                                    &context.sources,
-                                    ExportScope::Location(context.selected.unwrap()),
-                                ),
-                                2 => {
-                                    let (sources, hits) = context.matches.as_ref().unwrap();
-                                    (sources, ExportScope::Matches(hits.clone()))
-                                }
-                                _ => (&context.sources, ExportScope::All),
-                            };
+                            let (sources, scope) = context
+                                .scope(draft.selection)
+                                .expect("선택 가능한 CSV 범위");
                             self.destination(
                                 Draft::Export {
-                                    sources: sources.clone(),
+                                    sources: sources.to_vec(),
                                     scope,
                                 },
                                 "csv",
                                 "DiskWeave.csv",
                             );
-                            self.export_open = false;
+                            close = true;
                         }
                         if ui.button("닫기").clicked() {
-                            self.export_open = false;
+                            close = true;
                         }
                     });
                 });
-            self.export_open &= open && !ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            if open && !close && !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.export = Some(draft);
+            }
         }
         if self.compare_open {
             let mut open = true;
@@ -451,7 +501,7 @@ impl ResultsUi {
                 self.overwrite = None;
             }
         }
-        if !self.export_open
+        if self.export.is_none()
             && !self.compare_open
             && (!matches!(self.job.status, Status::Idle) || self.chooser.is_some())
         {
