@@ -9,10 +9,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ghminx/DiskWeave/releases/download/v0.1.14/DiskWeave-0.1.14-windows-x64-preview.zip"><strong>Download for Windows</strong></a>
+  <a href="https://github.com/ghminx/DiskWeave/releases/download/v0.1.15/DiskWeave-0.1.15-windows-x64-preview.zip"><strong>Download for Windows</strong></a>
   · <a href="#getting-started">Getting Started</a>
   · <a href="docs/portable-readme.md">User Guide</a>
-  · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v0.1.14">Release Notes</a>
+  · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v0.1.15">Release Notes</a>
 </p>
 
 <p align="center"><sub>Windows 10/11 x64 · 설치 없이 실행하는 Portable ZIP</sub></p>
@@ -32,7 +32,7 @@
 ## What You Can Do
 
 - **용량을 많이 쓰는 폴더 찾기** — 공간 지도에서 큰 폴더를 살펴보고, 대용량 파일 목록이나 확장자별 통계에서 어떤 파일이 공간을 차지하는지 확인합니다.
-- **여러 폴더의 파일 정리하기** — 폴더를 나란히 열거나 탭으로 오가면서 파일을 복사하고 옮길 수 있습니다. 파일을 휴지통으로 보내기 전에는 확인 창이 뜹니다.
+- **여러 폴더의 파일 정리하기** — 폴더를 나란히 열거나 탭으로 오가면서 파일을 복사하고 옮길 수 있습니다. 삭제 확인창에서 휴지통 이동과 영구 삭제를 선택할 수 있습니다.
 - **중복 파일 찾기** — 내용이 같은 파일을 한 그룹으로 모아 보여줍니다. 같은 파일을 여러 이름으로 가리키는 하드 링크는 따로 표시합니다.
 - **정리 전후 비교하기** — 분석 결과를 두 번 저장해 두면 어떤 파일이 생기거나 사라졌는지, 용량은 얼마나 달라졌는지 비교할 수 있습니다. 파일·폴더 목록은 CSV로도 내보낼 수 있습니다.
 
@@ -40,9 +40,9 @@
 
 ## Preview Notes
 
-v0.1.14부터 현재 폴더의 경로를 목록 위에서 바로 복사할 수 있습니다. 복사·이동 확인창에서 원본과 대상 경로를 더 쉽게 비교할 수 있으며, 파일 덮어쓰기에 실패하면 기존 대상 파일을 복구하거나 백업 위치를 안내합니다.
+v0.1.15부터 삭제는 한 번 확인하면 시작됩니다. 기본 동작은 휴지통 이동이며, 확인창에서 `영구 삭제`를 선택할 수 있습니다. 삭제 진행률은 실제로 처리한 항목 수를 기준으로 표시합니다.
 
-개발 PC에서 검증한 프리뷰입니다. 다른 Windows PC에서의 실행은 아직 확인하지 않았습니다. 실행 파일은 미서명 상태이며, Windows 11의 Smart App Control 설정에 따라 실행이 차단될 수 있습니다. [v0.1.14 릴리스 노트](https://github.com/ghminx/DiskWeave/releases/tag/v0.1.14)
+개발 PC에서 검증한 프리뷰입니다. 다른 Windows PC에서의 실행은 아직 확인하지 않았습니다. 실행 파일은 미서명 상태이며, Windows 11의 Smart App Control 설정에 따라 실행이 차단될 수 있습니다. [v0.1.15 릴리스 노트](https://github.com/ghminx/DiskWeave/releases/tag/v0.1.15)
 
 ## Build from Source
 
