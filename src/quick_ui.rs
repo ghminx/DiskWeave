@@ -506,10 +506,10 @@ impl QuickUi {
         if let Some(row) = pick {
             quick.selection = Some(row);
         }
+        // 방향키로 행을 고를 때 검색란에 남는 포커스와 경로 복사 단축키를 분리.
         if ui.is_enabled()
             && action.is_none()
             && quick.selection.is_some()
-            && !ui.ctx().text_edit_focused()
             && !egui::Popup::is_any_open(ui.ctx())
             && ui.input_mut(|input| {
                 !input.modifiers.alt
@@ -885,6 +885,76 @@ mod tests {
         fn bytes(&self) -> Result<Vec<u8>, String> {
             panic!("폴더 검색에서는 드롭한 파일 내용을 읽지 않음");
         }
+    }
+
+    #[test]
+    fn selected_path_copies_while_query_still_has_focus() {
+        let fixture = crate::duplicates::tests::Fixture::new();
+        let path = fixture.0.join("sample.txt");
+        fs::write(&path, b"sample").unwrap();
+        let locations = Locations::default();
+        let mut quick = QuickSearch::default();
+        quick.set_scope(Scope::Folder);
+        quick.drop_folder(std::slice::from_ref(&fixture.0)).unwrap();
+        quick.text = "sample".into();
+        quick.open();
+        quick.start_live().unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while quick.pending() {
+            quick.tick(&locations, Instant::now());
+            assert!(Instant::now() < until);
+            std::thread::yield_now();
+        }
+        assert_eq!(quick.count(), 1);
+
+        let ctx = egui::Context::default();
+        crate::ui_style::apply(&ctx);
+        let mut view = QuickUi::default();
+        let mut draw = |quick: &mut QuickSearch, events| {
+            let mut action = None;
+            let mut frame = ctx.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    view.draw_search_fields(ui, quick);
+                    assert!(ui.ctx().text_edit_focused());
+                    action = view.draw_results(ui, quick, false);
+                },
+            );
+            frame.textures_delta.clear();
+            (action, frame.platform_output.commands)
+        };
+        let shortcuts = egui::Modifiers::CTRL | egui::Modifiers::SHIFT;
+        let key = |key, modifiers| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        assert!(draw(&mut quick, vec![]).0.is_none());
+        assert!(draw(&mut quick, vec![key(egui::Key::C, shortcuts)])
+            .0
+            .is_none());
+        quick.step(1);
+        let (action, _) = draw(&mut quick, vec![key(egui::Key::C, shortcuts)]);
+        assert!(matches!(
+            result_action(&quick, &locations, action.expect("선택된 결과의 경로 복사")),
+            Ok(Action::Copy(selected)) if selected == path
+        ));
+        let (action, commands) = draw(
+            &mut quick,
+            vec![
+                key(egui::Key::A, egui::Modifiers::COMMAND),
+                egui::Event::Copy,
+            ],
+        );
+        assert!(action.is_none());
+        assert!(commands.iter().any(|command| matches!(
+            command, egui::OutputCommand::CopyText(text) if text == "sample"
+        )));
     }
 
     #[test]
