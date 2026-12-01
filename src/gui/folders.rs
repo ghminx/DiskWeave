@@ -464,12 +464,10 @@ impl DiskWeaveApp {
                 egui::Stroke::new(2.0, accent()),
                 egui::StrokeKind::Inside,
             );
-            if ui.input(|input| input.pointer.any_released()) {
-                if let Some(payload) =
-                    egui::DragAndDrop::take_payload::<crate::file_ui::DragPayload>(ui.ctx())
-                {
-                    self.file_ui.drop_requested = Some((payload.paths.clone(), path));
-                }
+            if let Some(payload) =
+                crate::file_ui::DragPayload::take_on_primary_drop(ui.ctx(), hovered)
+            {
+                self.file_ui.drop_requested = Some((payload.paths.clone(), path));
             }
         } else if hovered
             && ui

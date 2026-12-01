@@ -1,4 +1,4 @@
-use crate::documents::{Documents, Status, Task};
+use crate::documents::{Documents, Status, Task, Update};
 use crate::export::ExportScope;
 use crate::global_search::Hit;
 use crate::locations::Snapshot;
@@ -33,24 +33,46 @@ struct ExportDraft {
 }
 
 impl ExportContext {
-    fn scope(&self, selection: ExportSelection) -> Option<(&[Snapshot], ExportScope)> {
+    fn scope(&self, selection: ExportSelection) -> Option<(Vec<Snapshot>, ExportScope)> {
         match selection {
             ExportSelection::Folder => Some((
-                &self.sources,
+                self.sources.clone(),
                 ExportScope::Folder {
                     source: self.selected?,
                     folder: self.folder?,
                 },
             )),
             ExportSelection::Location => {
-                Some((&self.sources, ExportScope::Location(self.selected?)))
+                Some((self.sources.clone(), ExportScope::Location(self.selected?)))
             }
             ExportSelection::Matches => {
-                let (sources, hits) = self.matches.as_ref()?;
-                Some((sources, ExportScope::Matches(hits.clone())))
+                let (matched_sources, hits) = self.matches.as_ref()?;
+                let mut sources = self.sources.clone();
+                let source_indexes: Vec<_> = matched_sources
+                    .iter()
+                    .map(|matched| {
+                        if let Some(index) = sources.iter().position(|source| {
+                            source.id == matched.id && source.generation == matched.generation
+                        }) {
+                            index
+                        } else {
+                            let index = sources.len();
+                            sources.push(matched.clone());
+                            index
+                        }
+                    })
+                    .collect();
+                let hits = hits
+                    .iter()
+                    .map(|hit| Hit {
+                        source: source_indexes[hit.source],
+                        item: hit.item,
+                    })
+                    .collect();
+                Some((sources, ExportScope::Matches(hits)))
             }
             ExportSelection::All => {
-                (!self.sources.is_empty()).then_some((&self.sources, ExportScope::All))
+                (!self.sources.is_empty()).then(|| (self.sources.clone(), ExportScope::All))
             }
         }
     }
@@ -176,7 +198,7 @@ impl ResultsUi {
             }
         });
     }
-    pub fn poll(&mut self) -> bool {
+    pub fn poll(&mut self) -> Update {
         if let Some(receiver) = &self.chooser {
             let picked = match receiver.try_recv() {
                 Ok(value) => Some(value),
@@ -198,14 +220,14 @@ impl ResultsUi {
                 }
             }
         }
-        let changed = self.job.poll();
-        if changed {
+        let update = self.job.poll();
+        if update == Update::ViewChanged {
             self.filter_key = None;
             self.query.clear();
             self.kind = None;
             self.folders_only = false;
         }
-        changed
+        update
     }
     fn start(&mut self, task: Task) {
         if let Err(error) = self.job.start(task) {
@@ -377,10 +399,7 @@ impl ResultsUi {
                                 .scope(draft.selection)
                                 .expect("선택 가능한 CSV 범위");
                             self.destination(
-                                Draft::Export {
-                                    sources: sources.to_vec(),
-                                    scope,
-                                },
+                                Draft::Export { sources, scope },
                                 "csv",
                                 "DiskWeave.csv",
                             );
@@ -658,4 +677,39 @@ fn signed(bytes: i128) -> String {
         if bytes < 0 { "−" } else { "+" },
         crate::presentation::SizeDisplay::new(bytes.unsigned_abs() as u64).text
     )
+}
+
+#[cfg(test)]
+#[test]
+fn exporting_local_search_keeps_other_scan_originals_and_only_writes_matches() {
+    let a = crate::duplicates::tests::Fixture::new();
+    let b = crate::duplicates::tests::Fixture::new();
+    std::fs::write(a.0.join("rows.csv"), b"selected").unwrap();
+    let original = b.0.join("original.csv");
+    std::fs::write(&original, b"original").unwrap();
+    let a = a.snapshot();
+    let mut b = b.snapshot();
+    b.id = a.id + 1;
+    let context = ExportContext {
+        sources: vec![b, a.clone()],
+        matches: Some((
+            vec![a],
+            vec![Hit {
+                source: 0,
+                item: crate::explorer::Item::File(0),
+            }],
+        )),
+        ..Default::default()
+    };
+    let (sources, scope) = context.scope(ExportSelection::Matches).unwrap();
+    let error = crate::export::write(&sources, &scope, &original, true, || false).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    assert_eq!(std::fs::read(&original).unwrap(), b"original");
+
+    let output = original.with_file_name("export.csv");
+    crate::export::write(&sources, &scope, &output, false, || false).unwrap();
+    let text = std::fs::read_to_string(output).unwrap();
+    assert_eq!(text.lines().count(), 2);
+    assert!(text.contains("rows.csv"));
+    assert!(!text.contains("original.csv"));
 }

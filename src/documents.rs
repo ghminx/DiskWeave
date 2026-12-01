@@ -39,7 +39,6 @@ pub enum Status {
     Idle,
     Running,
     Cancelling,
-    Completed,
     Cancelled,
     Failed(String),
 }
@@ -47,6 +46,12 @@ enum Outcome {
     Written,
     Loaded(Arc<SavedScan>),
     Compared(Arc<Comparison>),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Update {
+    None,
+    Written,
+    ViewChanged,
 }
 struct Active {
     cancelled: Arc<AtomicBool>,
@@ -136,13 +141,13 @@ impl Documents {
             self.status = Status::Cancelling;
         }
     }
-    pub fn poll(&mut self) -> bool {
+    pub fn poll(&mut self) -> Update {
         let Some(active) = &self.active else {
-            return false;
+            return Update::None;
         };
         let result = match active.receiver.try_recv() {
             Ok(r) => r,
-            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Empty) => return Update::None,
             Err(TryRecvError::Disconnected) => {
                 Err(io::Error::other("결과 작업이 예기치 않게 종료되었습니다"))
             }
@@ -151,24 +156,27 @@ impl Documents {
         // 최종 교체가 끝난 저장 작업은 이후 취소 요청과 무관하게 완료로 보고.
         if active.cancelled.load(Ordering::Relaxed) && !matches!(&result, Ok(Outcome::Written)) {
             self.status = Status::Cancelled;
-            return false;
+            return Update::None;
         }
         match result {
-            Ok(Outcome::Written) => self.status = Status::Completed,
+            Ok(Outcome::Written) => {
+                self.status = Status::Idle;
+                return Update::Written;
+            }
             Ok(Outcome::Loaded(record)) => {
                 self.view = View::Saved(record);
-                self.status = Status::Completed;
-                return true;
+                self.status = Status::Idle;
+                return Update::ViewChanged;
             }
             Ok(Outcome::Compared(result)) => {
                 self.view = View::Comparison(result);
-                self.status = Status::Completed;
-                return true;
+                self.status = Status::Idle;
+                return Update::ViewChanged;
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => self.status = Status::Cancelled,
             Err(e) => self.status = Status::Failed(e.to_string()),
         }
-        false
+        Update::None
     }
     pub fn back(&mut self) -> bool {
         if self.running() {
@@ -192,13 +200,17 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use std::time::{Duration, Instant, SystemTime};
-    fn wait(job: &mut Documents) {
+    fn wait(job: &mut Documents) -> Update {
         let end = Instant::now() + Duration::from_secs(5);
         while job.running() && Instant::now() < end {
-            job.poll();
+            let update = job.poll();
+            if update != Update::None {
+                return update;
+            }
             std::thread::sleep(Duration::from_millis(1));
         }
         assert!(!job.running());
+        Update::None
     }
     #[test]
     fn offline_saved_workspace_searches_without_replacing_live_locations() {
@@ -252,18 +264,19 @@ mod tests {
         .unwrap();
         assert!(job.running());
         assert!(job.start(Task::Load(path.clone())).is_err());
-        wait(&mut job);
-        assert!(matches!(job.status, Status::Completed));
+        assert_eq!(wait(&mut job), Update::Written);
+        assert_eq!(job.poll(), Update::None);
+        assert!(matches!(job.status, Status::Idle));
         job.start(Task::Load(path.clone())).unwrap();
-        wait(&mut job);
+        assert_eq!(wait(&mut job), Update::ViewChanged);
         assert!(matches!(job.view, View::Saved(_)));
         job.start(Task::Load(base.join("absent"))).unwrap();
-        wait(&mut job);
+        assert_eq!(wait(&mut job), Update::None);
         assert!(matches!(job.status, Status::Failed(_)));
         assert!(matches!(job.view, View::Saved(_)));
         job.start(Task::Load(path.clone())).unwrap();
         job.cancel();
-        wait(&mut job);
+        assert_eq!(wait(&mut job), Update::None);
         assert!(matches!(job.status, Status::Cancelled));
         assert!(matches!(job.view, View::Saved(_)));
         job.back();
@@ -273,7 +286,7 @@ mod tests {
             after: path,
         })
         .unwrap();
-        wait(&mut job);
+        assert_eq!(wait(&mut job), Update::ViewChanged);
         assert!(matches!(job.view, View::Comparison(_)));
         job.back();
         assert!(matches!(job.view, View::Live));

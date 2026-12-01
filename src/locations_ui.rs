@@ -465,7 +465,7 @@ impl LocationsView {
                         ));
                         let response = response.interact(egui::Sense::click_and_drag());
                         if !locations.is_running() {
-                            if response.drag_started() {
+                            if response.drag_started_by(egui::PointerButton::Primary) {
                                 let paths = if self.selection.contains(row) {
                                     self.selection
                                         .rows()
@@ -486,7 +486,10 @@ impl LocationsView {
                             if let Item::Folder(id) = hit.item {
                                 crate::file_ui::drop_hint(ui, &response);
                                 if let Some(payload) =
-                                    response.dnd_release_payload::<crate::file_ui::DragPayload>()
+                                    crate::file_ui::DragPayload::take_on_primary_drop(
+                                        ui.ctx(),
+                                        response.contains_pointer(),
+                                    )
                                 {
                                     self.drop_requested = Some((
                                         payload.paths.clone(),

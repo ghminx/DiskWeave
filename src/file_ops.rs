@@ -908,7 +908,12 @@ pub fn execute_with_recycler(
         };
         if outcome != Outcome::Skipped {
             if let Some(parent) = &plan.parent {
-                report.affected.push(parent.path.clone());
+                report.affected.push(if outcome == Outcome::Completed {
+                    destination.clone()
+                } else {
+                    // 실패 시 임시 출력이 남았을 가능성이 있어 상위 경로까지 갱신.
+                    parent.path.clone()
+                });
             }
             if !matches!(plan.action, Action::Copy { .. }) {
                 if let Some(path) = &source {

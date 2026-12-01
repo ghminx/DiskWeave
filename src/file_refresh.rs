@@ -389,6 +389,41 @@ mod tests {
         fs::remove_dir_all(root.with_extension("moved")).unwrap();
     }
     #[test]
+    fn copying_to_a_common_parent_does_not_rescan_unchanged_child_roots() {
+        let fixture = crate::duplicates::tests::Fixture::new();
+        let a = fixture.0.join("a");
+        let b = fixture.0.join("b");
+        fs::create_dir(&a).unwrap();
+        fs::create_dir(&b).unwrap();
+        let source = a.join("report.txt");
+        fs::write(&source, b"report").unwrap();
+        let mut locations = Locations::default();
+        let a_id = locations.add(&a).unwrap();
+        let b_id = locations.add(&b).unwrap();
+        locations.start_selected(&[a_id, b_id]).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while locations.is_running() {
+            locations.poll();
+            assert!(Instant::now() < until);
+            std::thread::yield_now();
+        }
+        let request = crate::file_ops::Request {
+            action: crate::file_ops::Action::Copy {
+                destination: fixture.0.clone(),
+            },
+            paths: vec![source],
+            protected: vec![a, b],
+        };
+        let plan = crate::file_ops::prepare(request, &|| false, &mut |_| {}).unwrap();
+        let report = crate::file_ops::execute(plan, &|| false, &mut |_| {});
+        assert!(report.items[0].succeeded());
+        assert_eq!(report.affected, [fixture.0.join("report.txt")]);
+        let mut refresh = Controller::default();
+        refresh.begin(&locations, &report.affected, None).unwrap();
+        assert!(!refresh.busy());
+    }
+
+    #[test]
     fn completed_file_changes_refresh_only_affected_untracked_locations() {
         let root =
             std::env::temp_dir().join(format!("diskweave-file-refresh-{}", std::process::id()));

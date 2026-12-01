@@ -671,6 +671,18 @@ impl DiskWeaveApp {
             || self.duplicates.running()
     }
     fn copy_selection_paths(&self) -> Vec<PathBuf> {
+        let path_for_target = |(id, generation, item): Target| {
+            let source = self.active_locations().completed_snapshot(id)?;
+            (source.generation == generation).then(|| crate::search::item_path(&source.scan, item))
+        };
+        let selected = match self.tab {
+            1 => self.statistics.selected_target(),
+            4 => self.duplicate_view.picked,
+            _ => None,
+        };
+        if matches!(self.tab, 1 | 4) {
+            return selected.and_then(path_for_target).into_iter().collect();
+        }
         if let Some(paths) = self.live_selection_paths() {
             return paths;
         }
@@ -678,14 +690,8 @@ impl DiskWeaveApp {
             return self
                 .locations_view
                 .selected_targets()
-                .iter()
-                .filter_map(|(id, generation, item)| {
-                    self.scan
-                        .get(*id)
-                        .filter(|e| e.generation == *generation)
-                        .and_then(|e| e.scan.completed())
-                        .map(|c| crate::search::item_path(&c.result, *item))
-                })
+                .into_iter()
+                .filter_map(path_for_target)
                 .collect();
         }
         let Some(source) = self.source() else {
@@ -705,9 +711,7 @@ impl DiskWeaveApp {
             })
             .unwrap_or_default();
         if paths.is_empty() {
-            if let Some((_, _, item)) = self.selection_target() {
-                paths.push(crate::search::item_path(&source.scan, item));
-            }
+            paths.extend(self.selection_target().and_then(path_for_target));
         }
         paths
     }
@@ -1145,7 +1149,8 @@ impl DiskWeaveApp {
         }
     }
     fn document_tick(&mut self) {
-        if self.results.poll() {
+        let update = self.results.poll();
+        if update == crate::documents::Update::ViewChanged {
             match &self.results.job.view {
                 crate::documents::View::Saved(record) => {
                     let scan = Locations::from_saved(record);
@@ -1161,8 +1166,7 @@ impl DiskWeaveApp {
                 crate::documents::View::Live => {}
             }
         }
-        if matches!(self.results.job.status, crate::documents::Status::Completed) {
-            self.results.job.status = crate::documents::Status::Idle;
+        if update != crate::documents::Update::None {
             self.completion_toast_until = Some(Instant::now() + Duration::from_secs(1));
         }
     }
@@ -2050,9 +2054,9 @@ impl DiskWeaveApp {
         let busy = self.scan.is_running() || self.file_blocked() || self.results.busy();
         if !popup && !busy && !archived && !self.inline_search.visible {
             let direction = ctx.input(|input| {
-                if input.pointer.button_pressed(egui::PointerButton::Extra1) {
+                if input.key_pressed(egui::Key::BrowserBack) {
                     Some(false)
-                } else if input.pointer.button_pressed(egui::PointerButton::Extra2) {
+                } else if input.key_pressed(egui::Key::BrowserForward) {
                     Some(true)
                 } else {
                     None
@@ -2072,7 +2076,7 @@ impl DiskWeaveApp {
                     ..
                 } => crate::navigation::shortcut(*key, *modifiers, text_editing, popup, busy)
                     .filter(|action| match action {
-                        Action::CopyPath => true,
+                        Action::CopyPath => !self.inline_search.visible,
                         Action::Search | Action::Path => !archived,
                         _ => !archived && !editing,
                     })
@@ -2081,14 +2085,6 @@ impl DiskWeaveApp {
             });
             found.and_then(|(key, m, a)| i.consume_key(m, key).then_some(a))
         });
-        if self.inline_search.visible && action == Some(Action::CopyPath) {
-            let result = self
-                .inline_search
-                .selected_hit(&self.scan)
-                .and_then(|hit| crate::path_copy::copy_to_clipboard(ctx, &[hit.path]));
-            self.inline_search_ui.error = result.err().map(|error| error.to_string());
-            return;
-        }
         if self.inline_search.visible
             && !matches!(action, Some(Action::Search | Action::Path | Action::Rescan))
         {
@@ -2786,12 +2782,15 @@ impl DiskWeaveApp {
                         && !self.file_job.busy()
                         && !self.file_refresh.busy()
                     {
-                        response.dnd_set_drag_payload(crate::file_ui::DragPayload {
-                            paths: vec![source.scan.folders[folder].path.clone()],
-                        });
-                        if let Some(payload) =
-                            response.dnd_release_payload::<crate::file_ui::DragPayload>()
-                        {
+                        if response.drag_started_by(egui::PointerButton::Primary) {
+                            response.dnd_set_drag_payload(crate::file_ui::DragPayload {
+                                paths: vec![source.scan.folders[folder].path.clone()],
+                            });
+                        }
+                        if let Some(payload) = crate::file_ui::DragPayload::take_on_primary_drop(
+                            ui.ctx(),
+                            response.contains_pointer(),
+                        ) {
                             self.file_ui.drop_requested = Some((
                                 payload.paths.clone(),
                                 source.scan.folders[folder].path.clone(),
@@ -3352,7 +3351,7 @@ impl DiskWeaveApp {
                             && !self.file_job.busy()
                             && !self.file_refresh.busy()
                         {
-                            if response.drag_started() {
+                            if response.drag_started_by(egui::PointerButton::Primary) {
                                 let paths = if self.search.selection.contains(row) {
                                     self.search
                                         .selection
@@ -3369,7 +3368,10 @@ impl DiskWeaveApp {
                             if let Item::Folder(id) = item {
                                 crate::file_ui::drop_hint(ui, &response);
                                 if let Some(payload) =
-                                    response.dnd_release_payload::<crate::file_ui::DragPayload>()
+                                    crate::file_ui::DragPayload::take_on_primary_drop(
+                                        ui.ctx(),
+                                        response.contains_pointer(),
+                                    )
                                 {
                                     self.file_ui.drop_requested = Some((
                                         payload.paths.clone(),
@@ -3769,6 +3771,33 @@ impl DiskWeaveApp {
 }
 
 impl eframe::App for DiskWeaveApp {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        // 탐색 버튼의 누름과 뗌이 파일 드래그 시작·종료로 해석되는 문제 방지.
+        for event in &mut input.events {
+            let egui::Event::PointerButton {
+                button,
+                pressed,
+                modifiers,
+                ..
+            } = *event
+            else {
+                continue;
+            };
+            let key = match button {
+                egui::PointerButton::Extra1 => egui::Key::BrowserBack,
+                egui::PointerButton::Extra2 => egui::Key::BrowserForward,
+                _ => continue,
+            };
+            *event = egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            };
+        }
+    }
+
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.tracking.stop();
     }
@@ -4294,9 +4323,30 @@ mod session_tests {
                 app.show_completion_toast(ui.ctx());
             })
         };
-        app.results.job.status = crate::documents::Status::Completed;
+        let fixture = crate::duplicates::tests::Fixture::new();
+        let source = fixture.snapshot();
+        let now = std::time::SystemTime::now();
+        let path = fixture.0.join("result.dwsnap");
+        app.results
+            .job
+            .start(crate::documents::Task::Save {
+                record: Arc::new(crate::snapshot::SavedScan::new(
+                    source.scan,
+                    now,
+                    now,
+                    Duration::ZERO,
+                )),
+                path: path.clone(),
+                overwrite: false,
+            })
+            .unwrap();
         let start = Instant::now();
-        draw(&mut app).textures_delta.clear();
+        while app.results.job.running() {
+            draw(&mut app).textures_delta.clear();
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::yield_now();
+        }
+        assert!(path.is_file());
         let deadline = app.completion_toast_until.unwrap();
         assert!(deadline >= start + Duration::from_secs(1));
         let mut frame = draw(&mut app);
@@ -5613,6 +5663,45 @@ mod session_tests {
     }
 
     #[test]
+    fn copying_a_duplicate_uses_the_selected_scan_and_rejects_old_generations() {
+        let a = crate::duplicates::tests::Fixture::new();
+        let b = crate::duplicates::tests::Fixture::new();
+        let path = b.0.join("report.txt");
+        std::fs::write(&path, b"report").unwrap();
+        std::fs::write(b.0.join("report-copy.txt"), b"report").unwrap();
+        let mut app = DiskWeaveApp::new();
+        let a_id = app.scan.add(&a.0).unwrap();
+        let b_id = app.scan.add(&b.0).unwrap();
+        app.scan.start_selected(&[a_id, b_id]).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while app.scan.is_running() {
+            app.sync_scan();
+            assert!(Instant::now() < until);
+            std::thread::yield_now();
+        }
+        let report = crate::duplicates::inspect(
+            app.scan.snapshots(),
+            crate::duplicates::Scope::All,
+            &|| false,
+            &mut |_| {},
+        )
+        .unwrap();
+        let member = report.groups[0].iter().find(|m| m.path == path).unwrap();
+        let source = &report.sources[member.source];
+        app.scan.show_completed_view(a_id);
+        app.tab = 4;
+        app.duplicate_view.picked = Some((source.id, source.generation, Item::File(member.file)));
+        assert_eq!(app.copy_selection_paths(), [path]);
+        app.scan
+            .entries
+            .iter_mut()
+            .find(|entry| entry.id == b_id)
+            .unwrap()
+            .generation += 1;
+        assert!(app.copy_selection_paths().is_empty());
+    }
+
+    #[test]
     fn mouse_buttons_follow_history_and_double_click_expands_the_tree() {
         let fixture = crate::duplicates::tests::Fixture::new();
         std::fs::create_dir_all(fixture.0.join("child/grandchild")).unwrap();
@@ -5639,16 +5728,15 @@ mod session_tests {
         let ctx = egui::Context::default();
         crate::ui_style::apply(&ctx);
         let render = |app: &mut DiskWeaveApp, events| {
-            let mut output = ctx.run_ui(
-                egui::RawInput {
-                    events,
-                    ..Default::default()
-                },
-                |ui| {
-                    app.tree(ui);
-                    app.navigation_shortcuts(ui.ctx());
-                },
-            );
+            let mut input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            eframe::App::raw_input_hook(app, &ctx, &mut input);
+            let mut output = ctx.run_ui(input, |ui| {
+                app.tree(ui);
+                app.navigation_shortcuts(ui.ctx());
+            });
             output.textures_delta.clear();
             output
         };
@@ -5658,29 +5746,27 @@ mod session_tests {
         let once = click_at(&mut draw, pos);
         assert!(visible_text(&once, "grandchild").is_none());
         click_at(&mut draw, pos);
-        assert!(visible_text(&draw(Vec::new()), "grandchild").is_some());
+        let frame = draw(Vec::new());
+        assert!(visible_text(&frame, "grandchild").is_some());
+        let destination = visible_text(&frame, "sibling").unwrap().center();
+        let pointer = |pos, button, pressed| egui::Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
         for (button, folder) in [
             (egui::PointerButton::Extra1, sibling),
             (egui::PointerButton::Extra2, child),
         ] {
-            render(
-                &mut app,
-                vec![egui::Event::PointerButton {
-                    pos,
-                    button,
-                    pressed: true,
-                    modifiers: egui::Modifiers::NONE,
-                }],
-            );
+            render(&mut app, vec![egui::Event::PointerMoved(pos)]);
+            render(&mut app, vec![pointer(pos, button, true)]);
             assert_eq!(app.explorer.as_ref().unwrap().folder(), folder);
-            render(
-                &mut app,
-                vec![egui::Event::PointerButton {
-                    pos,
-                    button,
-                    pressed: false,
-                    modifiers: egui::Modifiers::NONE,
-                }],
+            render(&mut app, vec![egui::Event::PointerMoved(destination)]);
+            render(&mut app, vec![pointer(destination, button, false)]);
+            assert!(
+                app.file_ui.drop_requested.is_none(),
+                "{button:?} 입력이 파일 복사·이동 요청을 생성함"
             );
         }
         let mut draw_navigation = |events| {
@@ -5704,6 +5790,46 @@ mod session_tests {
             .y;
         click_at(&mut draw_navigation, egui::pos2(113.0, y));
         assert_eq!(app.explorer.as_ref().unwrap().folder(), 0);
+
+        let primary = egui::PointerButton::Primary;
+        for button in [egui::PointerButton::Secondary, egui::PointerButton::Middle] {
+            render(&mut app, vec![egui::Event::PointerMoved(pos)]);
+            render(&mut app, vec![pointer(pos, button, true)]);
+            render(&mut app, vec![egui::Event::PointerMoved(destination)]);
+            assert!(!egui::DragAndDrop::has_payload_of_type::<
+                crate::file_ui::DragPayload,
+            >(&ctx));
+            render(&mut app, vec![pointer(destination, button, false)]);
+            assert!(app.file_ui.drop_requested.is_none());
+        }
+
+        render(&mut app, vec![egui::Event::PointerMoved(pos)]);
+        render(&mut app, vec![pointer(pos, primary, true)]);
+        render(&mut app, vec![egui::Event::PointerMoved(destination)]);
+        render(
+            &mut app,
+            vec![pointer(destination, egui::PointerButton::Middle, true)],
+        );
+        render(
+            &mut app,
+            vec![pointer(destination, egui::PointerButton::Middle, false)],
+        );
+        assert!(app.file_ui.drop_requested.is_none());
+        let outside = egui::pos2(destination.x, -10.0);
+        render(&mut app, vec![egui::Event::PointerMoved(outside)]);
+        render(&mut app, vec![pointer(outside, primary, false)]);
+        assert!(app.file_ui.drop_requested.is_none());
+
+        render(&mut app, vec![egui::Event::PointerMoved(pos)]);
+        render(&mut app, vec![pointer(pos, primary, true)]);
+        render(&mut app, vec![egui::Event::PointerMoved(destination)]);
+        render(&mut app, vec![pointer(destination, primary, false)]);
+        let (paths, target) = app.file_ui.drop_requested.take().unwrap();
+        assert_eq!(paths, [path]);
+        assert_eq!(target, fixture.0.join("sibling"));
+        app.prepare_folder_drop(paths, target).unwrap();
+        assert!(app.file_ui.dialog.is_some());
+        assert!(!fixture.0.join("sibling/child").exists());
     }
 
     #[test]

@@ -115,6 +115,12 @@ impl AnalysisPanel {
             })
         });
     }
+    pub fn selected_target(&self) -> Option<(u64, u64, Item)> {
+        let output = self.output.as_ref()?;
+        let hit = output.stats.top(self.top_count).get(self.selected?)?;
+        let source = &output.sources[hit.source];
+        Some((source.id, source.generation, hit.item))
+    }
     pub fn submit(&mut self, key: PanelKey, sources: Vec<Snapshot>, scope: StatsScope) {
         let id = self.latest.fetch_add(1, Ordering::Relaxed) + 1;
         self.key = Some(key);

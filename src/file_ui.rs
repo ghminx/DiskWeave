@@ -57,6 +57,19 @@ pub struct FileUi {
 pub struct DragPayload {
     pub paths: Vec<PathBuf>,
 }
+impl DragPayload {
+    pub fn take_on_primary_drop(
+        ctx: &egui::Context,
+        under_pointer: bool,
+    ) -> Option<std::sync::Arc<Self>> {
+        if under_pointer && ctx.input(|input| input.pointer.primary_released()) {
+            egui::DragAndDrop::take_payload(ctx)
+        } else {
+            None
+        }
+    }
+}
+
 pub fn drop_hint(ui: &egui::Ui, response: &egui::Response) {
     if response.dnd_hover_payload::<DragPayload>().is_some() {
         ui.painter().rect_stroke(

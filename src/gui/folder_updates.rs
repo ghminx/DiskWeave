@@ -1,6 +1,7 @@
 use super::{egui, DiskWeaveApp, Item, OpenAction, OpenRequest, PathBuf, SizeDisplay, Snapshot};
 use crate::{
     file_open::TargetKind,
+    file_ui::{drop_hint, DragPayload},
     list_selection::ListSelection,
     search::{item_bytes, item_modified, SearchInput, SortField},
     visible_watch::{Entry, FolderWatch},
@@ -551,19 +552,20 @@ impl DiskWeaveApp {
                         if response.double_clicked() {
                             open = Some((index, None));
                         }
-                        if writable && response.drag_started() {
+                        if writable && response.drag_started_by(egui::PointerButton::Primary) {
                             let paths = if selected {
                                 self.live_rows.paths(&folder_path).unwrap_or_default()
                             } else {
                                 vec![full_path.clone()]
                             };
-                            response.dnd_set_drag_payload(crate::file_ui::DragPayload { paths });
+                            response.dnd_set_drag_payload(DragPayload { paths });
                         }
                         if writable && row.current.folder {
-                            crate::file_ui::drop_hint(ui, &response);
-                            if let Some(payload) =
-                                response.dnd_release_payload::<crate::file_ui::DragPayload>()
-                            {
+                            drop_hint(ui, &response);
+                            if let Some(payload) = DragPayload::take_on_primary_drop(
+                                ui.ctx(),
+                                response.contains_pointer(),
+                            ) {
                                 self.file_ui.drop_requested =
                                     Some((payload.paths.clone(), full_path));
                             }

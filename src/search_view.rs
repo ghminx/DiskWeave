@@ -596,9 +596,19 @@ impl SearchView {
                         } else {
                             ""
                         };
-                        let (rect, response) = ui.allocate_exact_size(
+                        let (rect, cell) = ui.allocate_exact_size(
                             egui::vec2(self.widths.get(column), height),
-                            egui::Sense::click(),
+                            egui::Sense::hover(),
+                        );
+                        let grip = 6.0;
+                        let response = ui.interact(
+                            rect.shrink2(egui::vec2(grip, 0.0)),
+                            cell.id.with("header"),
+                            if field.is_some() {
+                                egui::Sense::click()
+                            } else {
+                                egui::Sense::hover()
+                            },
                         );
                         ui.painter().rect_filled(rect, 0.0, crate::ui_style::RAISED);
                         ui.painter().line_segment(
@@ -627,8 +637,8 @@ impl SearchView {
                             );
                         }
                         let edge = egui::Rect::from_min_max(
-                            egui::pos2(response.rect.right() - 6.0, response.rect.top()),
-                            response.rect.right_bottom(),
+                            rect.right_top() - egui::vec2(grip, 0.0),
+                            rect.right_bottom() + egui::vec2(grip, 0.0),
                         );
                         let resize = ui
                             .interact(
@@ -636,12 +646,22 @@ impl SearchView {
                                 ui.scope_id().with(("column_resize", column)),
                                 egui::Sense::drag(),
                             )
-                            .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
-                        if resize.dragged() {
-                            self.widths.set(
-                                column,
-                                self.widths.get(column) + ui.input(|i| i.pointer.delta().x),
-                            );
+                            .on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal)
+                            .on_hover_text("끌어서 열 너비 조절");
+                        let color = if resize.hovered() || resize.dragged() {
+                            crate::ui_style::ACCENT
+                        } else {
+                            crate::ui_style::LINE
+                        };
+                        let x = rect.right() - 1.0;
+                        ui.painter().vline(
+                            x,
+                            (rect.top() + 8.0)..=(rect.bottom() - 8.0),
+                            egui::Stroke::new(1.0, color),
+                        );
+                        let drag = resize.drag_delta().x;
+                        if resize.dragged_by(egui::PointerButton::Primary) && drag != 0.0 {
+                            self.widths.set(column, self.widths.get(column) + drag);
                         }
                         if response.clicked() && !resize.dragged() && !resize.hovered() {
                             let Some(field) = field else {
@@ -656,6 +676,10 @@ impl SearchView {
                         }
                         if column == 1 && self.show_source {
                             response.on_hover_text("항목의 전체 경로를 기준으로 정렬합니다.");
+                        } else if column == 5 {
+                            response.on_hover_text("이 폴더 안의 전체 파일 수");
+                        } else if column == 6 {
+                            response.on_hover_text("이 폴더 아래의 전체 하위 폴더 수");
                         }
                     }
                 });
@@ -712,6 +736,74 @@ mod tests {
         widths.fit(916.0, true, true, false);
         assert!(widths.total(true, true, false) <= 916.1);
     }
+
+    #[test]
+    fn dragging_the_name_boundary_from_the_size_side_widens_the_name_column() {
+        let ctx = egui::Context::default();
+        let mut view = SearchView::default();
+        let render = |view: &mut SearchView, events| {
+            let mut edge = egui::Pos2::ZERO;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(916.0, 500.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let start = ui.cursor().min;
+                    view.headers(ui);
+                    edge = start + egui::vec2(view.widths.get(0), 14.0);
+                },
+            );
+            output.textures_delta.clear();
+            (edge, output.platform_output.cursor_icon)
+        };
+        let (edge, _) = render(&mut view, vec![]);
+        let initial = view.widths.get(0);
+        let initial_sort = (view.input.sort, view.input.descending);
+        let start = edge + egui::vec2(3.0, 0.0);
+        let end = start + egui::vec2(100.0, 0.0);
+        let button_event = |pos, pressed, button| egui::Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for other in [egui::PointerButton::Secondary, egui::PointerButton::Middle] {
+            render(&mut view, vec![egui::Event::PointerMoved(start)]);
+            render(&mut view, vec![button_event(start, true, other)]);
+            render(&mut view, vec![egui::Event::PointerMoved(end)]);
+            render(&mut view, vec![button_event(end, false, other)]);
+            assert_eq!(view.widths.get(0), initial);
+            assert!(view.widths.saved().is_none());
+        }
+        let button = |pos, pressed| button_event(pos, pressed, egui::PointerButton::Primary);
+        let (_, cursor) = render(&mut view, vec![egui::Event::PointerMoved(start)]);
+        render(&mut view, vec![button(start, true)]);
+        render(&mut view, vec![button(start, false)]);
+        assert!(view.widths.saved().is_none());
+        render(&mut view, vec![button(start, true)]);
+        render(&mut view, vec![egui::Event::PointerMoved(end)]);
+        render(&mut view, vec![button(end, false)]);
+
+        assert_eq!(view.widths.get(0), initial + 100.0);
+        assert_eq!((view.input.sort, view.input.descending), initial_sort);
+        assert_eq!(cursor, egui::CursorIcon::ResizeHorizontal);
+        let mut restored = SearchView::default();
+        restored.widths.restore(view.widths.saved());
+        render(&mut restored, vec![]);
+        assert_eq!(restored.widths.get(0), initial + 100.0);
+
+        let name = edge - egui::vec2(initial / 2.0, 0.0);
+        render(&mut view, vec![egui::Event::PointerMoved(name)]);
+        render(&mut view, vec![button(name, true)]);
+        render(&mut view, vec![button(name, false)]);
+        assert_eq!(view.input.sort, SortField::Name);
+    }
+
     #[test]
     fn result_replacement_rebases_navigation_and_resets_only_without_a_previous_result() {
         use crate::explorer::Explorer;
