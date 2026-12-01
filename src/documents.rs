@@ -39,12 +39,12 @@ pub enum Status {
     Idle,
     Running,
     Cancelling,
-    Completed(String),
+    Completed,
     Cancelled,
     Failed(String),
 }
 enum Outcome {
-    Written(PathBuf),
+    Written,
     Loaded(Arc<SavedScan>),
     Compared(Arc<Comparison>),
 }
@@ -91,7 +91,7 @@ impl Documents {
                 } => {
                     *progress.lock().unwrap() = "분석 결과 저장 중…";
                     crate::snapshot::save(&record, &path, overwrite, cancel)?;
-                    Ok(Outcome::Written(path))
+                    Ok(Outcome::Written)
                 }
                 Task::Export {
                     sources,
@@ -101,7 +101,7 @@ impl Documents {
                 } => {
                     *progress.lock().unwrap() = "파일 목록 내보내는 중…";
                     crate::export::write(&sources, &scope, &path, overwrite, cancel)?;
-                    Ok(Outcome::Written(path))
+                    Ok(Outcome::Written)
                 }
                 Task::Load(path) => {
                     *progress.lock().unwrap() = "저장된 결과 읽는 중…";
@@ -149,22 +149,20 @@ impl Documents {
         };
         let active = self.active.take().unwrap();
         // 최종 교체가 끝난 저장 작업은 이후 취소 요청과 무관하게 완료로 보고.
-        if active.cancelled.load(Ordering::Relaxed) && !matches!(&result, Ok(Outcome::Written(_))) {
+        if active.cancelled.load(Ordering::Relaxed) && !matches!(&result, Ok(Outcome::Written)) {
             self.status = Status::Cancelled;
             return false;
         }
         match result {
-            Ok(Outcome::Written(path)) => {
-                self.status = Status::Completed(format!("저장 완료 · {}", path.display()))
-            }
+            Ok(Outcome::Written) => self.status = Status::Completed,
             Ok(Outcome::Loaded(record)) => {
                 self.view = View::Saved(record);
-                self.status = Status::Completed("저장된 결과를 열었습니다".into());
+                self.status = Status::Completed;
                 return true;
             }
             Ok(Outcome::Compared(result)) => {
                 self.view = View::Comparison(result);
-                self.status = Status::Completed("비교 완료".into());
+                self.status = Status::Completed;
                 return true;
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => self.status = Status::Cancelled,
@@ -255,7 +253,7 @@ mod tests {
         assert!(job.running());
         assert!(job.start(Task::Load(path.clone())).is_err());
         wait(&mut job);
-        assert!(matches!(job.status, Status::Completed(_)));
+        assert!(matches!(job.status, Status::Completed));
         job.start(Task::Load(path.clone())).unwrap();
         wait(&mut job);
         assert!(matches!(job.view, View::Saved(_)));

@@ -461,6 +461,11 @@ impl FileUi {
         let mut cancel = false;
         let confirming = job.phase == crate::file_job::Phase::Confirming;
         let working = job.working();
+        let status_height = if working || job.report.is_some() {
+            220.0
+        } else {
+            140.0
+        };
         let mut contents = |ui: &mut egui::Ui| {
             if let Some(plan) = &job.plan {
                 dialog_heading(
@@ -469,7 +474,7 @@ impl FileUi {
                     matches!(plan.action, Action::NewFolder { .. }),
                     matches!(plan.action, Action::Recycle),
                 );
-            } else {
+            } else if job.report.is_none() {
                 if job.phase == crate::file_job::Phase::Idle {
                     ui.weak("진행 중인 작업이 없습니다.");
                 } else {
@@ -627,9 +632,6 @@ impl FileUi {
                 });
             }
             if let Some(report) = &job.report {
-                if let Some(action) = &report.action {
-                    ui.label(action.label());
-                }
                 let succeeded = report.items.iter().filter(|i| i.succeeded()).count();
                 let skipped = report
                     .items
@@ -651,6 +653,25 @@ impl FileUi {
                     .iter()
                     .filter(|i| i.outcome == Outcome::NotProcessed)
                     .count();
+                if job.phase == crate::file_job::Phase::Cancelled {
+                    ui.heading("파일 작업 취소됨");
+                } else if failed > 0 {
+                    ui.heading(
+                        egui::RichText::new(if succeeded == 0 {
+                            "파일 작업 실패"
+                        } else {
+                            "일부 파일 작업 실패"
+                        })
+                        .color(egui::Color32::LIGHT_RED),
+                    );
+                } else if skipped > 0 {
+                    ui.heading("건너뛴 항목이 있습니다");
+                } else {
+                    ui.heading("파일 작업 완료");
+                }
+                if let Some(action) = &report.action {
+                    ui.label(action.label());
+                }
                 ui.label(format!(
                     "완료 {succeeded} · 건너뜀 {skipped} · 실패 {failed}"
                 ));
@@ -695,8 +716,16 @@ impl FileUi {
                                 Outcome::Failed(error) => error,
                             };
                             let detail = item.note.as_deref().unwrap_or(outcome);
-                            ui.add(egui::Label::new(detail).truncate())
-                                .on_hover_text(detail);
+                            let detail_color = if matches!(&item.outcome, Outcome::Failed(_)) {
+                                egui::Color32::LIGHT_RED
+                            } else {
+                                crate::ui_style::TEXT
+                            };
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(detail).color(detail_color))
+                                    .truncate(),
+                            )
+                            .on_hover_text(detail);
                             ui.separator();
                         }
                     });
@@ -721,7 +750,7 @@ impl FileUi {
                 .frame(dialog_frame())
                 .scroll([false, !working])
                 .default_width(width)
-                .default_height(if working { 220.0 } else { 140.0 })
+                .default_height(status_height)
                 .max_width(width)
                 .max_height((ctx.content_rect().height() - 70.0).max(260.0))
                 .resizable(true)
@@ -757,6 +786,56 @@ impl FileUi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_file_operation_keeps_its_reason_visible() {
+        let ctx = egui::Context::default();
+        crate::ui_style::apply(&ctx);
+        let mut state = FileUi {
+            visible: true,
+            ..Default::default()
+        };
+        let mut job = Controller::default();
+        job.phase = crate::file_job::Phase::Finished;
+        job.report = Some(crate::file_ops::Report {
+            action: Some(Action::Recycle),
+            items: vec![crate::file_ops::ItemResult {
+                source: Some("C:\\fixture\\link".into()),
+                destination: std::path::PathBuf::new(),
+                outcome: Outcome::Failed("연결된 경로는 변경할 수 없습니다".into()),
+                note: None,
+            }],
+            ..Default::default()
+        });
+        for time in [0.0, 2.0] {
+            let mut frame = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(760.0, 500.0),
+                    )),
+                    ..Default::default()
+                },
+                |_| state.show(&ctx, &mut job),
+            );
+            frame.textures_delta.clear();
+            if time > 1.0 {
+                for label in ["파일 작업 실패", "연결된 경로는 변경할 수 없습니다"]
+                {
+                    assert!(
+                        frame.shapes.iter().any(|shape| {
+                            matches!(&shape.shape, egui::Shape::Text(text)
+                            if text.galley.text() == label
+                                && shape.clip_rect.contains_rect(text.visual_bounding_rect()))
+                        }),
+                        "{label}"
+                    );
+                }
+            }
+        }
+        assert!(state.visible);
+    }
 
     #[test]
     fn file_operation_dialogs_fit_a_small_viewport() {

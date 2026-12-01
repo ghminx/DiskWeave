@@ -506,6 +506,19 @@ impl QuickUi {
         if let Some(row) = pick {
             quick.selection = Some(row);
         }
+        if ui.is_enabled()
+            && action.is_none()
+            && quick.selection.is_some()
+            && !ui.ctx().text_edit_focused()
+            && !egui::Popup::is_any_open(ui.ctx())
+            && ui.input_mut(|input| {
+                !input.modifiers.alt
+                    && input
+                        .consume_key(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::C)
+            })
+        {
+            return Some(RowAction::Copy);
+        }
         if allow_enter && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             quick.selection.get_or_insert(0);
             let ctrl = ui.input(|i| i.modifiers.ctrl);
@@ -973,6 +986,9 @@ mod tests {
         })
         .unwrap();
         assert!(opened);
+        if let Some(focused) = ctx.memory(|memory| memory.focused()) {
+            ctx.memory_mut(|memory| memory.surrender_focus(focused));
+        }
         let mut draw_key = |ui: &mut QuickUi, key: Option<(egui::Key, egui::Modifiers)>| {
             let mut input = egui::RawInput {
                 screen_rect: Some(screen),
@@ -995,6 +1011,11 @@ mod tests {
             frame.textures_delta.clear();
             (action, frame)
         };
+        let (action, _) = draw_key(
+            &mut ui,
+            Some((egui::Key::C, egui::Modifiers::CTRL | egui::Modifiers::SHIFT)),
+        );
+        assert!(matches!(action, Some(Action::Copy(path)) if path == hit.path));
         let (action, _) = draw_key(&mut ui, Some((egui::Key::Enter, egui::Modifiers::CTRL)));
         let Some(Action::AnalyzePath(match_hit)) = action else {
             panic!("Ctrl+Enter로 직접 검색 항목 분석 요청 필요");

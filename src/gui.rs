@@ -22,7 +22,7 @@ use crate::workspace::folders::{FolderTabs, PaneMemory, Side};
 use eframe::egui;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SearchSurface {
@@ -88,6 +88,7 @@ pub struct DiskWeaveApp {
     file_job: crate::file_job::Controller,
     file_ui: crate::file_ui::FileUi,
     file_refresh: crate::file_refresh::Controller,
+    completion_toast_until: Option<Instant>,
     tracking: crate::tracking::Controller,
     results: crate::results_ui::ResultsUi,
     saved_viewer: Option<Box<DiskWeaveApp>>,
@@ -851,6 +852,16 @@ impl DiskWeaveApp {
     fn file_tick(&mut self) {
         if self.file_job.poll() {
             if let Some(report) = &self.file_job.report {
+                if !report.cancelled
+                    && !report.items.is_empty()
+                    && report
+                        .items
+                        .iter()
+                        .all(|item| item.succeeded() && item.note.is_none())
+                {
+                    self.file_ui.visible = false;
+                    self.completion_toast_until = Some(Instant::now() + Duration::from_secs(1));
+                }
                 if matches!(report.action, Some(crate::file_ops::Action::Recycle)) {
                     for item in report.items.iter().filter(|item| item.succeeded()) {
                         if let Some(path) = &item.source {
@@ -1149,6 +1160,22 @@ impl DiskWeaveApp {
                 crate::documents::View::Comparison(_) => self.saved_viewer = None,
                 crate::documents::View::Live => {}
             }
+        }
+        if matches!(self.results.job.status, crate::documents::Status::Completed) {
+            self.results.job.status = crate::documents::Status::Idle;
+            self.completion_toast_until = Some(Instant::now() + Duration::from_secs(1));
+        }
+    }
+    fn show_completion_toast(&mut self, ctx: &egui::Context) {
+        if let Some(remaining) = self
+            .completion_toast_until
+            .map(|deadline| deadline.saturating_duration_since(Instant::now()))
+            .filter(|remaining| !remaining.is_zero())
+        {
+            crate::ui_style::completion_toast(ctx);
+            ctx.request_repaint_after(remaining);
+        } else {
+            self.completion_toast_until = None;
         }
     }
     pub fn tick_background(&mut self, ctx: &egui::Context) {
@@ -2012,16 +2039,16 @@ impl DiskWeaveApp {
         }
     }
     fn navigation_shortcuts(&mut self, ctx: &egui::Context) {
-        if self.archive_record.is_some() {
-            return;
-        }
+        use crate::navigation::Action;
+        let archived = self.archive_record.is_some();
         let popup = egui::Popup::is_any_open(ctx)
             || self.settings_draft.is_some()
             || self.file_ui.dialog.is_some()
             || self.root_replacement.is_some();
         let editing = ctx.egui_wants_keyboard_input();
+        let text_editing = ctx.text_edit_focused();
         let busy = self.scan.is_running() || self.file_blocked() || self.results.busy();
-        if !popup && !busy && !self.inline_search.visible {
+        if !popup && !busy && !archived && !self.inline_search.visible {
             let direction = ctx.input(|input| {
                 if input.pointer.button_pressed(egui::PointerButton::Extra1) {
                     Some(false)
@@ -2043,13 +2070,17 @@ impl DiskWeaveApp {
                     pressed: true,
                     modifiers,
                     ..
-                } => crate::navigation::shortcut(*key, *modifiers, editing, popup, busy)
+                } => crate::navigation::shortcut(*key, *modifiers, text_editing, popup, busy)
+                    .filter(|action| match action {
+                        Action::CopyPath => true,
+                        Action::Search | Action::Path => !archived,
+                        _ => !archived && !editing,
+                    })
                     .map(|a| (*key, *modifiers, a)),
                 _ => None,
             });
             found.and_then(|(key, m, a)| i.consume_key(m, key).then_some(a))
         });
-        use crate::navigation::Action;
         if self.inline_search.visible && action == Some(Action::CopyPath) {
             let result = self
                 .inline_search
@@ -3781,6 +3812,7 @@ impl eframe::App for DiskWeaveApp {
         if self.archive_record.is_some() {
             self.document_tick();
         }
+        self.show_completion_toast(ui.ctx());
         let document = self
             .quick_folder_scan
             .is_none()
@@ -4241,6 +4273,118 @@ mod session_tests {
             }
             _ => None,
         })
+    }
+
+    #[test]
+    fn completed_result_work_shows_a_centered_toast_once() {
+        let ctx = egui::Context::default();
+        crate::ui_style::apply(&ctx);
+        let mut app = DiskWeaveApp::new();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(760.0, 500.0),
+            )),
+            ..Default::default()
+        };
+        let draw = |app: &mut DiskWeaveApp| {
+            ctx.run_ui(input.clone(), |ui| {
+                app.document_tick();
+                app.results.windows(ui.ctx());
+                app.show_completion_toast(ui.ctx());
+            })
+        };
+        app.results.job.status = crate::documents::Status::Completed;
+        let start = Instant::now();
+        draw(&mut app).textures_delta.clear();
+        let deadline = app.completion_toast_until.unwrap();
+        assert!(deadline >= start + Duration::from_secs(1));
+        let mut frame = draw(&mut app);
+        frame.textures_delta.clear();
+        let toast = visible_text(&frame, "완료되었습니다").unwrap();
+        assert!(toast.center().distance(egui::pos2(380.0, 250.0)) < 4.0);
+        assert!(visible_text(&frame, "결과 작업").is_none());
+        assert_eq!(app.completion_toast_until, Some(deadline));
+        app.completion_toast_until = Some(Instant::now());
+        let mut expired = draw(&mut app);
+        expired.textures_delta.clear();
+        assert!(visible_text(&expired, "완료되었습니다").is_none());
+        assert!(app.completion_toast_until.is_none());
+    }
+
+    #[test]
+    fn copy_path_shortcut_accepts_focused_rows_but_leaves_text_editing_alone() {
+        let fixture = crate::duplicates::tests::Fixture::new();
+        let file = fixture.0.join("선택한 파일.txt");
+        let folder = fixture.0.join("선택한 폴더");
+        std::fs::write(&file, b"sample").unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        let mut app = DiskWeaveApp::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        app.scan.start(fixture.0.clone()).unwrap();
+        while app.scan.is_running() {
+            app.sync_scan();
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        app.search
+            .job
+            .submit(app.source().unwrap().scan, app.search.input.clone(), 0);
+        while app.search.job.results().is_none() {
+            app.search.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        let ctx = egui::Context::default();
+        crate::ui_style::apply(&ctx);
+        for (index, path) in app.search.job.results().unwrap().items.iter().enumerate() {
+            let source = app.source().unwrap();
+            let selected = crate::search::item_path(&source.scan, *path);
+            assert!(selected == file || selected == folder);
+            app.search.selection.click(index, false, index > 0);
+        }
+
+        let modifiers = egui::Modifiers::CTRL | egui::Modifiers::SHIFT;
+        let input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::C,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }],
+            ..Default::default()
+        };
+        for editing in [false, true] {
+            let mut query = String::from("검색어");
+            let mut frame = ctx.run_ui(input.clone(), |ui| {
+                if editing {
+                    ui.text_edit_singleline(&mut query).request_focus();
+                } else {
+                    ui.button("선택 항목").request_focus();
+                }
+                assert!(ctx.egui_wants_keyboard_input());
+                assert_eq!(ctx.text_edit_focused(), editing);
+                app.navigation_shortcuts(ui.ctx());
+            });
+            frame.textures_delta.clear();
+            let copied = frame.platform_output.commands.iter().find_map(|command| {
+                if let egui::OutputCommand::CopyText(text) = command {
+                    Some(text)
+                } else {
+                    None
+                }
+            });
+            if editing {
+                assert!(copied.is_none());
+            } else {
+                let items: std::collections::BTreeSet<_> = copied.unwrap().lines().collect();
+                assert_eq!(
+                    items,
+                    [file.to_str().unwrap(), folder.to_str().unwrap()].into()
+                );
+            }
+        }
     }
 
     fn settings_icon_center(frame: &egui::FullOutput) -> egui::Pos2 {
@@ -5037,6 +5181,7 @@ mod session_tests {
             assert!(std::time::Instant::now() < until);
             std::thread::yield_now();
         }
+        app.file_ui.visible = true;
         app.file_job.confirm().unwrap();
         while app.file_job.working() || app.file_refresh.busy() {
             app.file_tick();
@@ -5044,6 +5189,9 @@ mod session_tests {
             std::thread::yield_now();
         }
         assert_eq!(std::fs::read(right.join("report.txt")).unwrap(), b"report");
+        assert!(!app.file_ui.visible);
+        assert!(app.completion_toast_until.is_some());
+        assert!(app.file_job.report.is_some());
         assert_eq!(app.capture_navigation().unwrap().folder, left);
         app.focus_folder_side(Side::Right);
         assert_eq!(app.capture_navigation().unwrap().folder, right);

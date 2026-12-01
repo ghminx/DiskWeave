@@ -33,6 +33,22 @@ pub fn dialog_frame() -> egui::Frame {
         .inner_margin(18.0)
 }
 
+pub fn completion_toast(ctx: &egui::Context) {
+    egui::Area::new(egui::Id::unique("completion_toast"))
+        .order(egui::Order::Tooltip)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .interactable(false)
+        .fade_in(false)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style())
+                .fill(SURFACE)
+                .stroke(egui::Stroke::new(1.0, LINE))
+                .corner_radius(8.0)
+                .inner_margin(egui::Margin::symmetric(22, 12))
+                .show(ui, |ui| ui.strong("완료되었습니다"));
+        });
+}
+
 pub fn dialog_card() -> egui::Frame {
     egui::Frame::new()
         .fill(RAISED)

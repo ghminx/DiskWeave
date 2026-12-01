@@ -284,9 +284,6 @@ impl ResultsUi {
                 Status::Failed(error) => {
                     ui.colored_label(egui::Color32::LIGHT_RED, error);
                 }
-                Status::Completed(message) => {
-                    ui.label(message);
-                }
                 Status::Cancelled => {
                     ui.label("작업을 취소했습니다. 이전 결과는 유지됩니다.");
                 }
