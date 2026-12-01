@@ -9,10 +9,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ghminx/DiskWeave/releases/download/v0.1.10/DiskWeave-0.1.10-windows-x64-preview.zip"><strong>Download for Windows</strong></a>
+  <a href="https://github.com/ghminx/DiskWeave/releases/download/v0.1.11/DiskWeave-0.1.11-windows-x64-preview.zip"><strong>Download for Windows</strong></a>
   · <a href="#getting-started">Getting Started</a>
   · <a href="docs/portable-readme.md">User Guide</a>
-  · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v0.1.10">Release Notes</a>
+  · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v0.1.11">Release Notes</a>
 </p>
 
 <p align="center"><sub>Windows 10/11 x64 · 설치 없이 실행하는 Portable ZIP</sub></p>
@@ -40,9 +40,9 @@
 
 ## Preview Notes
 
-v0.1.10에서는 검정 테마로 화면을 정리하고, 검색 범위와 스캔 진행 상태를 더 분명히 표시합니다. 파일을 복사하거나 이동하는 동안에는 작업 창 하단에서 바로 취소할 수 있습니다. CSV는 스캔 결과를 기준으로 내보냅니다.
+v0.1.11에서는 파일 작업이나 CSV 내보내기·스냅샷 작업이 성공하면 화면 가운데에 완료 알림이 뜨고 1초 뒤 사라집니다. 실패와 일부 완료는 결과 창에서 확인할 수 있습니다. 목록이나 빠른 검색에서 항목을 선택하고 `Ctrl+Shift+C`를 누르면 전체 경로가 복사됩니다.
 
-개발 PC에서 검증한 프리뷰입니다. 다른 Windows PC에서의 실행은 아직 확인하지 않았습니다. 실행 파일은 미서명 상태이며, Windows 11의 Smart App Control 설정에 따라 실행이 차단될 수 있습니다. [v0.1.10 릴리스 노트](https://github.com/ghminx/DiskWeave/releases/tag/v0.1.10)
+개발 PC에서 검증한 프리뷰입니다. 다른 Windows PC에서의 실행은 아직 확인하지 않았습니다. 실행 파일은 미서명 상태이며, Windows 11의 Smart App Control 설정에 따라 실행이 차단될 수 있습니다. [v0.1.11 릴리스 노트](https://github.com/ghminx/DiskWeave/releases/tag/v0.1.11)
 
 ## Build from Source
 
