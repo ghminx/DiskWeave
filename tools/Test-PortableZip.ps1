@@ -13,10 +13,11 @@ try {
     foreach ($name in @('DiskWeave.exe','README.md','LICENSE','NOTICE','THIRD_PARTY_NOTICES.md','licenses/Pretendard/OFL.txt','licenses/Rust/COPYRIGHT-library.html')) {
         if ($name -notin $names) { throw "필수 ZIP 내용 누락: $name" }
     }
-    foreach ($name in @('LICENSE','NOTICE')) {
+    foreach ($name in @('README.md','LICENSE','NOTICE')) {
         $reader = [IO.StreamReader]::new($archive.GetEntry($name).Open())
         try { $text = $reader.ReadToEnd() } finally { $reader.Dispose() }
-        if ($text -cne [IO.File]::ReadAllText((Join-Path $repo $name))) { throw "프로젝트 라이선스 파일 불일치: $name" }
+        $source = if ($name -eq 'README.md') { 'docs/portable-readme.md' } else { $name }
+        if ($text -cne [IO.File]::ReadAllText((Join-Path $repo $source))) { throw "배포 문서 불일치: $name" }
     }
     $reader = [IO.StreamReader]::new($archive.GetEntry('THIRD_PARTY_NOTICES.md').Open())
     try { $notices = $reader.ReadToEnd() } finally { $reader.Dispose() }
