@@ -639,6 +639,93 @@ fn keep_both(path: &Path, directory: bool) -> io::Result<PathBuf> {
     }
     Err(io::Error::other("사용할 수 있는 새 이름을 찾지 못했습니다"))
 }
+
+fn windows_replace(destination: &Path, staged: &Path, backup: &Path) -> io::Result<()> {
+    let destination = wide(destination);
+    let staged = wide(staged);
+    let backup = wide(backup);
+    if unsafe {
+        ReplaceFileW(
+            destination.as_ptr(),
+            staged.as_ptr(),
+            backup.as_ptr(),
+            0,
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn replace_with_backup(
+    existing: &Target,
+    staged: &Path,
+    replace: impl FnOnce(&Path, &Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let destination = &existing.path;
+    let parent = destination
+        .parent()
+        .ok_or_else(|| invalid("대상 상위 폴더 없음"))?;
+    let name = destination
+        .file_name()
+        .ok_or_else(|| invalid("대상 파일 이름 없음"))?;
+    let recovery_folder = temp_name(parent).with_extension("backup");
+    fs::create_dir(&recovery_folder)?;
+    let recovery_folder = Target::capture(&recovery_folder)?;
+    let backup = Target {
+        path: recovery_folder.path.join(name),
+        ..existing.clone()
+    };
+
+    let result = (|| {
+        existing.verify()?;
+        match replace(destination, staged, &backup.path) {
+            Ok(()) => remove_bound(&backup).map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("대상 교체 완료 · 기존 파일 백업 정리 실패: {error}"),
+                )
+            }),
+            Err(error) => {
+                if existing.verify().is_err() {
+                    // 부분 실패로 옮겨진 기존 파일만 복구하며, 새로 생긴 대상은 덮어쓰지 않음.
+                    if let Err(restore) = backup
+                        .verify()
+                        .and_then(|_| rename(&backup.path, destination))
+                    {
+                        return Err(io::Error::new(
+                            error.kind(),
+                            format!("{error} · 기존 파일 복구 실패: {restore}"),
+                        ));
+                    }
+                }
+                Err(error)
+            }
+        }
+    })();
+
+    // 백업에 파일이 남았으면 폴더를 보존하고 위치를 안내.
+    match (result, remove_bound(&recovery_folder)) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(error), Ok(())) => Err(error),
+        (result, Err(cleanup)) => {
+            let detail = result
+                .err()
+                .map_or_else(|| "대상 교체 완료".to_owned(), |error| error.to_string());
+            Err(io::Error::new(
+                cleanup.kind(),
+                format!(
+                    "{detail} · 백업 폴더를 확인하세요: {} ({cleanup})",
+                    recovery_folder.path.display()
+                ),
+            ))
+        }
+    }
+}
+
 fn copy_item(
     item: &PlannedItem,
     parent: &Target,
@@ -688,22 +775,7 @@ fn copy_item(
         crate::output::check(cancel)?;
         parent.verify()?;
         if item.collision == Collision::Replace {
-            item.existing.as_ref().unwrap().verify()?;
-            let to = wide(destination);
-            let temp = wide(&staged);
-            if unsafe {
-                ReplaceFileW(
-                    to.as_ptr(),
-                    temp.as_ptr(),
-                    std::ptr::null(),
-                    0,
-                    std::ptr::null(),
-                    std::ptr::null(),
-                )
-            } == 0
-            {
-                return Err(io::Error::last_os_error());
-            }
+            replace_with_backup(item.existing.as_ref().unwrap(), &staged, windows_replace)?;
         } else {
             rename(&staged, destination)?;
         }
@@ -985,6 +1057,52 @@ mod tests {
         assert!(plan.is_err());
         assert_eq!(fs::read(path).unwrap(), b"replacement");
     }
+
+    #[test]
+    fn failed_replacement_restores_the_existing_file_or_preserves_the_backup() {
+        use windows_sys::Win32::Foundation::{
+            ERROR_UNABLE_TO_MOVE_REPLACEMENT, ERROR_UNABLE_TO_MOVE_REPLACEMENT_2,
+        };
+
+        for (code, moved, occupied) in [
+            (ERROR_UNABLE_TO_MOVE_REPLACEMENT, false, false),
+            (ERROR_UNABLE_TO_MOVE_REPLACEMENT_2, true, false),
+            (ERROR_UNABLE_TO_MOVE_REPLACEMENT_2, true, true),
+        ] {
+            let f = Fixture::new();
+            let path = f.0.join("document.txt");
+            let staged = f.0.join("copy.partial");
+            fs::write(&path, b"original").unwrap();
+            fs::write(&staged, b"copy").unwrap();
+            let original = Target::capture(&path).unwrap();
+            let mut backup_path = PathBuf::new();
+            let error = replace_with_backup(&original, &staged, |destination, _, backup| {
+                backup_path = backup.to_owned();
+                if moved {
+                    fs::rename(destination, backup).unwrap();
+                }
+                if occupied {
+                    fs::write(destination, b"another file").unwrap();
+                }
+                Err(io::Error::from_raw_os_error(code as i32))
+            })
+            .unwrap_err();
+            assert_eq!(fs::read(&staged).unwrap(), b"copy");
+            if occupied {
+                assert_eq!(fs::read(&path).unwrap(), b"another file");
+                assert_eq!(fs::read(&backup_path).unwrap(), b"original");
+                assert!(error
+                    .to_string()
+                    .contains(&backup_path.parent().unwrap().display().to_string()));
+            } else {
+                assert_eq!(error.raw_os_error(), Some(code as i32));
+                assert_eq!(fs::read(&path).unwrap(), b"original");
+                original.verify().unwrap();
+                assert!(!backup_path.parent().unwrap().exists());
+            }
+        }
+    }
+
     #[test]
     fn replacing_a_file_with_alternate_streams_preserves_source_and_replacement_content() {
         let f = Fixture::new();
@@ -1013,6 +1131,7 @@ mod tests {
         assert_eq!(fs::read(f.0.join("to/source")).unwrap(), b"after");
         assert_eq!(fs::read(f.0.join("to/source:note")).unwrap(), b"ADS");
         assert_eq!(fs::read(f.0.join("source:note")).unwrap(), b"ADS");
+        assert_eq!(fs::read_dir(f.0.join("to")).unwrap().count(), 1);
     }
     #[test]
     fn extended_windows_paths_cannot_bypass_root_protection_or_self_copy_checks() {
