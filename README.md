@@ -9,10 +9,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ghminx/DiskWeave/releases/download/v0.1.13/DiskWeave-0.1.13-windows-x64-preview.zip"><strong>Download for Windows</strong></a>
+  <a href="https://github.com/ghminx/DiskWeave/releases/download/v0.1.14/DiskWeave-0.1.14-windows-x64-preview.zip"><strong>Download for Windows</strong></a>
   · <a href="#getting-started">Getting Started</a>
   · <a href="docs/portable-readme.md">User Guide</a>
-  · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v0.1.13">Release Notes</a>
+  · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v0.1.14">Release Notes</a>
 </p>
 
 <p align="center"><sub>Windows 10/11 x64 · 설치 없이 실행하는 Portable ZIP</sub></p>
@@ -40,9 +40,9 @@
 
 ## Preview Notes
 
-v0.1.13에서는 빠른 검색창에서 방향키로 결과를 고른 뒤 `Ctrl+Shift+C`를 누르면 전체 경로가 복사됩니다. 검색란에서 선택한 텍스트는 기존처럼 `Ctrl+C`로 복사할 수 있습니다.
+v0.1.14부터 현재 폴더의 경로를 목록 위에서 바로 복사할 수 있습니다. 복사·이동 확인창에서 원본과 대상 경로를 더 쉽게 비교할 수 있으며, 파일 덮어쓰기에 실패하면 기존 대상 파일을 복구하거나 백업 위치를 안내합니다.
 
-개발 PC에서 검증한 프리뷰입니다. 다른 Windows PC에서의 실행은 아직 확인하지 않았습니다. 실행 파일은 미서명 상태이며, Windows 11의 Smart App Control 설정에 따라 실행이 차단될 수 있습니다. [v0.1.13 릴리스 노트](https://github.com/ghminx/DiskWeave/releases/tag/v0.1.13)
+개발 PC에서 검증한 프리뷰입니다. 다른 Windows PC에서의 실행은 아직 확인하지 않았습니다. 실행 파일은 미서명 상태이며, Windows 11의 Smart App Control 설정에 따라 실행이 차단될 수 있습니다. [v0.1.14 릴리스 노트](https://github.com/ghminx/DiskWeave/releases/tag/v0.1.14)
 
 ## Build from Source
 
