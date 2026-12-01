@@ -1,61 +1,68 @@
 <h1 align="center">
-  <img src="assets/brand/diskweave-logo.png" alt="DiskWeave" width="320">
+  <img src="assets/brand/diskweave-logo.png" alt="DiskWeave" width="300">
 </h1>
 
-<p align="center"><strong>Windows용 디스크 분석 및 파일 검색</strong></p>
+<p align="center"><strong>디스크를 살펴보고, 파일을 찾고, 필요한 것만 남기세요.</strong></p>
+<p align="center">폴더별 용량과 파일 검색을 한 화면에 담은 Windows 데스크톱 앱입니다.</p>
 
 <p align="center">
-  폴더 트리와 공간 지도로 어디서 용량을 쓰는지 살펴보고, 찾은 파일은 같은 화면에서 열거나 정리할 수 있습니다.
+  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-native-9A472B?style=flat-square&amp;logo=rust&amp;logoColor=white" alt="Built with Rust"></a>
+  <a href="https://github.com/emilk/egui"><img src="https://img.shields.io/badge/UI-egui-51418A?style=flat-square" alt="UI built with egui"></a>
+  <a href="https://learn.microsoft.com/en-us/windows/win32/"><img src="https://img.shields.io/badge/Platform-Win32-245780?style=flat-square" alt="Native Win32 integration"></a>
+  <a href="https://github.com/BLAKE3-team/BLAKE3"><img src="https://img.shields.io/badge/Duplicate%20hash-BLAKE3-23665D?style=flat-square" alt="BLAKE3 for duplicate detection"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-405366?style=flat-square" alt="Apache 2.0 license"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/ghminx/DiskWeave/releases/download/v0.1.15/DiskWeave-0.1.15-windows-x64-preview.zip"><strong>Download for Windows</strong></a>
-  · <a href="#getting-started">Getting Started</a>
-  · <a href="docs/portable-readme.md">User Guide</a>
-  · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v0.1.15">Release Notes</a>
+  <a href="https://github.com/ghminx/DiskWeave/releases/download/v0.1.15/DiskWeave-0.1.15-windows-x64-preview.zip"><img src="https://img.shields.io/badge/Download-Windows%20x64-246FA8?style=for-the-badge" alt="Download for Windows x64"></a>
 </p>
 
-<p align="center"><sub>Windows 10/11 x64 · 설치 없이 실행하는 Portable ZIP</sub></p>
+<p align="center">
+  <a href="#quick-start">Quick Start</a> · <a href="docs/portable-readme.md">사용자 안내</a> · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v0.1.15">Release Notes</a><br>
+  <sub>Windows 10/11 x64 · Portable ZIP · v0.1.15 Preview</sub><br>
+  <strong>한국어</strong> · <a href="README.en.md">English</a>
+</p>
 
-![DiskWeave에서 폴더 트리와 파일 목록, 확장자별 통계, 공간 지도를 함께 보는 화면](docs/ui/diskweave-overview.png)
+[![DiskWeave 소개 포스터. 파일 검색, 용량 분석, 파일 정리와 검정 테마 화면](docs/ui/diskweave-poster.png)](docs/ui/diskweave-poster.png)
 
-*예시 데이터로 구성한 이전 버전의 용량 분석 화면*
+## Quick Start
 
-## Getting Started
+1. Windows용 ZIP을 내려받고 압축을 푼 다음 `DiskWeave.exe`를 실행하세요.
+2. 드라이브나 폴더를 선택하고 **스캔 시작**을 누르세요. 목록 위 검색칸에서는 범위를 골라 이름이나 경로로 찾을 수 있습니다.
+3. 아직 스캔하지 않은 곳은 **다른 폴더 지정** 또는 **내 PC 전체**를 선택해 검색하세요. 찾은 항목의 우클릭 메뉴에서 **용량 분석으로 이동**하면 해당 위치를 살펴볼 수 있습니다.
 
-1. 위에서 ZIP을 내려받고 압축을 푼 다음 `DiskWeave.exe`를 실행하세요.
-2. 드라이브나 폴더를 고르고 **스캔 시작**을 누르면 폴더별 용량과 파일 수가 나옵니다.
-3. 파일을 찾으려면 목록 위 검색칸에 이름이나 경로를 입력하세요. 아직 스캔하지 않은 곳은 **다른 폴더 지정** 또는 **내 PC 전체**를 고른 뒤 검색을 시작하면 됩니다. 결과는 같은 목록에 나옵니다.
-
-다른 앱을 쓰는 중에도 검색이 필요하다면 우측 상단 **톱니바퀴**를 눌러 설정에서 전역 단축키를 켜세요. 기본 조합은 `Ctrl+Alt+Space`이며, 누르면 작은 검색창이 열립니다.
+다른 앱을 쓰다가 파일을 찾으려면 우측 상단 톱니바퀴에서 전역 검색 단축키를 켜세요. 기본 조합은 `Ctrl+Alt+Space`입니다.
 
 ## What You Can Do
 
-- **용량을 많이 쓰는 폴더 찾기** — 공간 지도에서 큰 폴더를 살펴보고, 대용량 파일 목록이나 확장자별 통계에서 어떤 파일이 공간을 차지하는지 확인합니다.
-- **여러 폴더의 파일 정리하기** — 폴더를 나란히 열거나 탭으로 오가면서 파일을 복사하고 옮길 수 있습니다. 삭제 확인창에서 휴지통 이동과 영구 삭제를 선택할 수 있습니다.
-- **중복 파일 찾기** — 내용이 같은 파일을 한 그룹으로 모아 보여줍니다. 같은 파일을 여러 이름으로 가리키는 하드 링크는 따로 표시합니다.
-- **정리 전후 비교하기** — 분석 결과를 두 번 저장해 두면 어떤 파일이 생기거나 사라졌는지, 용량은 얼마나 달라졌는지 비교할 수 있습니다. 파일·폴더 목록은 CSV로도 내보낼 수 있습니다.
+| 필요한 일 | DiskWeave에서 하는 방법 |
+| --- | --- |
+| **어디서 용량을 쓰는지 확인** | 폴더 트리와 공간 지도로 큰 폴더를 찾고, **대용량 파일**과 **확장자** 탭에서 차지하는 항목을 살펴보세요. |
+| **이름만 기억나는 파일 찾기** | 현재 폴더, 스캔한 위치, 지정한 폴더, 내 PC 전체 중 필요한 범위에서 검색하세요. |
+| **다운로드나 백업 폴더 정리** | 두 폴더를 나란히 열어 복사·이동하고, 같은 내용의 파일은 중복 검사로 찾으세요. 같은 파일을 가리키는 하드 링크는 따로 표시합니다. |
+| **정리 전후에 달라진 점 확인** | 두 번의 분석 결과를 저장해 추가·삭제·용량 변화를 비교하거나 파일 목록을 CSV로 내보내세요. |
 
-자동 갱신을 켜면 보고 있는 폴더의 파일 추가나 삭제가 목록에 반영됩니다. 스캔 결과를 바탕으로 한 전체 검색과 용량 통계를 최신 상태로 보려면 다시 스캔하세요. 일반 스캔과 폴더 자동 갱신은 관리자 권한 없이 사용할 수 있습니다.
+열어 둔 폴더의 목록은 자동 갱신할 수 있습니다. 전체 용량 통계와 스캔 기반 검색에는 마지막으로 완료한 스캔 결과를 사용합니다. 일반 스캔과 폴더 자동 갱신은 관리자 권한 없이 사용할 수 있습니다.
+
+## Screenshots
+
+[![DiskWeave의 폴더 트리, 용량순 목록, 확장자별 차트와 공간 지도](docs/ui/diskweave-overview.png)](docs/ui/diskweave-overview.png)
+
+*DiskWeave v0.1.15로 예시 폴더를 스캔한 화면. 공간 지도에서 `Footage`가 240 MiB 중 105 MiB를 차지하는 것을 볼 수 있습니다.*
 
 ## Preview Notes
 
-v0.1.15부터 삭제는 한 번 확인하면 시작됩니다. 기본 동작은 휴지통 이동이며, 확인창에서 `영구 삭제`를 선택할 수 있습니다. 삭제 진행률은 실제로 처리한 항목 수를 기준으로 표시합니다.
+삭제는 확인창에서 한 번 확인하면 시작됩니다. 기본은 휴지통 이동이며, **영구 삭제**를 직접 선택할 수 있습니다. 진행률을 계산할 수 있는 작업은 처리한 항목을 기준으로 표시합니다.
 
-개발 PC에서 검증한 프리뷰입니다. 다른 Windows PC에서의 실행은 아직 확인하지 않았습니다. 실행 파일은 미서명 상태이며, Windows 11의 Smart App Control 설정에 따라 실행이 차단될 수 있습니다. [v0.1.15 릴리스 노트](https://github.com/ghminx/DiskWeave/releases/tag/v0.1.15)
+이 프리뷰는 개발 PC에서 검증했습니다. 배포용 실행 파일은 코드 서명이 없어 Windows 11의 Smart App Control 설정에 따라 실행이 차단될 수 있습니다. [v0.1.15 릴리스 노트](https://github.com/ghminx/DiskWeave/releases/tag/v0.1.15)
 
 ## Build from Source
 
-소스에서 직접 실행하려면 Windows x64에 Rust stable, MSVC 빌드 도구, Windows SDK를 설치한 뒤 저장소에서 아래 명령을 실행하세요.
+Windows x64에서 Rust stable, MSVC 빌드 도구, Windows SDK를 준비한 뒤 저장소에서 실행합니다.
 
 ~~~powershell
-# GUI
-cargo run --release
-
-# CLI에서 하위 폴더 이름 검색
-cargo run --release -- "D:\Workspace" --find "Video"
-
-# Portable ZIP 생성
+cargo run --locked --release
+cargo run --locked --release -- 'D:\Workspace' --find 'Video'
 pwsh -NoProfile -File tools/Build-Portable.ps1
 ~~~
 
