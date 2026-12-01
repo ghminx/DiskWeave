@@ -489,8 +489,7 @@ impl QuickUi {
                         .add_enabled(
                             hit.identity.is_some(),
                             egui::Button::new(
-                                egui::RichText::new("휴지통으로 이동…")
-                                    .color(egui::Color32::LIGHT_RED),
+                                egui::RichText::new("삭제…").color(egui::Color32::LIGHT_RED),
                             ),
                         )
                         .on_disabled_hover_text(

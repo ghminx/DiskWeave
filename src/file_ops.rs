@@ -9,6 +9,7 @@ use std::{
     },
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant},
 };
 use windows_sys::Win32::{Foundation::GENERIC_READ, Storage::FileSystem::*};
 #[derive(Clone, Debug)]
@@ -17,7 +18,7 @@ pub enum Action {
     Rename { name: OsString },
     Copy { destination: PathBuf },
     Move { destination: PathBuf },
-    Recycle,
+    Delete { permanent: bool },
 }
 impl Action {
     pub fn label(&self) -> &str {
@@ -26,7 +27,8 @@ impl Action {
             Self::Rename { .. } => "이름 변경",
             Self::Copy { .. } => "복사",
             Self::Move { .. } => "이동",
-            Self::Recycle => "휴지통으로 이동",
+            Self::Delete { permanent: false } => "휴지통으로 이동",
+            Self::Delete { permanent: true } => "영구 삭제",
         }
     }
 }
@@ -337,19 +339,21 @@ pub fn prepare_expected(
 ) -> io::Result<Plan> {
     crate::output::check(cancel)?;
     if expected.is_some()
-        && (request.paths.len() != 1 || !matches!(request.action, Action::Recycle))
+        && (request.paths.len() != 1 || !matches!(request.action, Action::Delete { .. }))
     {
-        return Err(invalid(
-            "검색에서 선택한 항목 하나를 휴지통으로 옮길 수 있습니다",
-        ));
+        return Err(invalid("검색에서 선택한 항목 하나만 삭제할 수 있습니다"));
     }
-    if matches!(request.action, Action::Recycle) {
+    if matches!(request.action, Action::Delete { .. }) {
         if request.paths.is_empty() {
-            return Err(invalid("휴지통으로 옮길 항목을 선택하세요"));
+            return Err(invalid("삭제할 항목을 선택하세요"));
         }
         let mut items = vec![];
         for path in selected_roots(&request.paths)? {
             crate::output::check(cancel)?;
+            progress(Progress {
+                current: path.clone(),
+                ..Default::default()
+            });
             let mut item = PlannedItem {
                 path: path.clone(),
                 source: None,
@@ -383,11 +387,6 @@ pub fn prepare_expected(
                 }
                 item.issue = Some(error.to_string());
             }
-            progress(Progress {
-                current: path,
-                completed: items.len() as u64,
-                ..Default::default()
-            });
             items.push(item);
         }
         return Ok(Plan {
@@ -481,7 +480,7 @@ pub fn prepare_expected(
                 .ok_or_else(|| invalid("드라이브 자체는 변경할 수 없습니다"))?;
             (Target::capture(parent)?, Some(source), name)
         }
-        Action::Copy { .. } | Action::Move { .. } | Action::Recycle => unreachable!(),
+        Action::Copy { .. } | Action::Move { .. } | Action::Delete { .. } => unreachable!(),
     };
     validate_name(name)?;
     if !parent.directory {
@@ -844,13 +843,18 @@ fn remove_bound(target: &Target) -> io::Result<()> {
     }
     Ok(())
 }
-fn remove_moved_source(item: &PlannedItem, cancel: &impl Fn() -> bool) -> io::Result<()> {
+fn remove_tree(
+    item: &PlannedItem,
+    cancel: &impl Fn() -> bool,
+    mut removed: impl FnMut(),
+) -> io::Result<()> {
     check_tree(item, cancel)?;
     let mut entries: Vec<_> = item.tree.iter().collect();
     entries.sort_by_key(|target| std::cmp::Reverse(target.path.components().count()));
     for target in entries {
         crate::output::check(cancel)?;
         remove_bound(target)?;
+        removed();
     }
     Ok(())
 }
@@ -873,7 +877,7 @@ fn move_item(
         }
     }
     copy_item(item, parent, cancel, progress, value, destination)?;
-    remove_moved_source(item, cancel).map_err(|error| {
+    remove_tree(item, cancel, || {}).map_err(|error| {
         io::Error::new(
             error.kind(),
             format!("목적지 복사 완료 · 원본 일부 또는 전체 유지: {error}"),
@@ -897,7 +901,14 @@ pub fn execute_with_recycler(
         action: Some(plan.action.clone()),
         ..Default::default()
     };
-    let total = plan.items.len() as u64;
+    let deleting = matches!(plan.action, Action::Delete { .. });
+    let permanent = matches!(plan.action, Action::Delete { permanent: true });
+    let total = if permanent {
+        plan.items.iter().map(|item| item.tree.len() as u64).sum()
+    } else {
+        plan.items.len() as u64
+    };
+    let mut removed = 0;
     for item in plan.items {
         if report.cancelled {
             report.items.push(ItemResult {
@@ -912,10 +923,17 @@ pub fn execute_with_recycler(
         let mut destination = item.destination.clone();
         let value = Progress {
             current: item.path.clone(),
-            completed: report.items.len() as u64,
+            completed: if permanent {
+                removed
+            } else {
+                report.items.len() as u64
+            },
             total,
             ..Default::default()
         };
+        if deleting {
+            progress(value.clone());
+        }
         let result = (|| {
             crate::output::check(cancel)?;
             if let Some(issue) = &item.issue {
@@ -940,9 +958,22 @@ pub fn execute_with_recycler(
                 }
             }
             match &plan.action {
-                Action::Recycle => {
+                Action::Delete { permanent: false } => {
                     check_tree(&item, cancel)?;
                     destination = recycle(item.source.as_ref().unwrap())?;
+                }
+                Action::Delete { permanent: true } => {
+                    let mut last_update = Instant::now();
+                    remove_tree(&item, cancel, || {
+                        removed += 1;
+                        if last_update.elapsed() >= Duration::from_millis(75) {
+                            progress(Progress {
+                                completed: removed,
+                                ..value.clone()
+                            });
+                            last_update = Instant::now();
+                        }
+                    })?;
                 }
                 Action::NewFolder { .. } => fs::create_dir(&destination)?,
                 Action::Rename { .. } => {
@@ -1000,7 +1031,11 @@ pub fn execute_with_recycler(
             note,
         });
         progress(Progress {
-            completed: report.items.len() as u64,
+            completed: if permanent {
+                removed
+            } else {
+                report.items.len() as u64
+            },
             ..value
         });
     }
@@ -1044,7 +1079,7 @@ mod tests {
         fs::rename(&path, f.0.join("original.txt")).unwrap();
         fs::write(&path, b"replacement").unwrap();
         let request = Request {
-            action: Action::Recycle,
+            action: Action::Delete { permanent: false },
             paths: vec![path.clone()],
             protected: vec![f.0.clone()],
         };
@@ -1141,7 +1176,7 @@ mod tests {
         let extended = fs::canonicalize(f.0.join("protected")).unwrap();
         let plan = prepare(
             Request {
-                action: Action::Recycle,
+                action: Action::Delete { permanent: false },
                 paths: vec![extended.clone()],
                 protected: vec![f.0.join("protected")],
             },
@@ -1240,7 +1275,7 @@ mod tests {
             fs::write(f.0.join(name), b"keep").unwrap();
         }
         let request = Request {
-            action: Action::Recycle,
+            action: Action::Delete { permanent: false },
             paths: ["a", "b", "c"].iter().map(|n| f.0.join(n)).collect(),
             protected: vec![f.0.clone()],
         };
@@ -1269,6 +1304,76 @@ mod tests {
         assert_eq!(report.items[0].outcome, Outcome::Completed);
         assert_eq!(report.items[2].outcome, Outcome::NotProcessed);
         assert!(f.0.join("b").exists() && f.0.join("c").exists());
+    }
+
+    #[test]
+    fn permanent_deletion_counts_children_and_leaves_unselected_files() {
+        let f = Fixture::new();
+        let folder = f.0.join("selected");
+        fs::create_dir_all(folder.join("nested")).unwrap();
+        fs::write(folder.join("a"), b"a").unwrap();
+        fs::write(folder.join("nested/b"), b"b").unwrap();
+        fs::write(f.0.join("keep"), b"keep").unwrap();
+        fs::hard_link(folder.join("a"), f.0.join("other-link")).unwrap();
+        let plan = prepare(
+            Request {
+                action: Action::Delete { permanent: true },
+                paths: vec![folder.clone(), folder.join("nested/b")],
+                protected: vec![f.0.clone()],
+            },
+            &|| false,
+            &mut |_| {},
+        )
+        .unwrap();
+        let mut counts = Vec::new();
+        let report = execute_with_recycler(
+            plan,
+            &|| false,
+            &mut |progress| counts.push((progress.completed, progress.total)),
+            &mut |_| panic!("영구 삭제는 휴지통을 호출하지 않음"),
+        );
+        assert_eq!(report.items.len(), 1);
+        assert!(report.items[0].succeeded(), "{:?}", report.items);
+        assert_eq!(counts.first(), Some(&(0, 4)));
+        assert_eq!(counts.last(), Some(&(4, 4)));
+        assert_eq!(report.affected.as_slice(), std::slice::from_ref(&folder));
+        assert!(!folder.exists());
+        assert_eq!(fs::read(f.0.join("keep")).unwrap(), b"keep");
+        assert_eq!(fs::read(f.0.join("other-link")).unwrap(), b"a");
+    }
+
+    #[test]
+    fn permanent_deletion_blocks_protected_roots_and_checks_changes_and_cancel() {
+        let f = Fixture::new();
+        let folder = f.0.join("selected");
+        let first = folder.join("a");
+        let second = folder.join("b");
+        fs::create_dir(&folder).unwrap();
+        fs::write(&first, b"A").unwrap();
+        fs::write(&second, b"B").unwrap();
+        let request = |path| Request {
+            action: Action::Delete { permanent: true },
+            paths: vec![path],
+            protected: vec![f.0.clone()],
+        };
+        let plan = prepare(request(f.0.clone()), &|| false, &mut |_| {}).unwrap();
+        let report = execute(plan, &|| false, &mut |_| {});
+        assert!(matches!(report.items[0].outcome, Outcome::Failed(_)));
+        assert!(first.exists());
+
+        let plan = prepare(request(folder.clone()), &|| false, &mut |_| {}).unwrap();
+        let added = folder.join("added");
+        fs::write(&added, b"new").unwrap();
+        let report = execute(plan, &|| false, &mut |_| {});
+        assert!(matches!(report.items[0].outcome, Outcome::Failed(_)));
+        assert!(first.exists() && second.exists() && added.exists());
+
+        fs::remove_file(&added).unwrap();
+        let plan = prepare(request(folder), &|| false, &mut |_| {}).unwrap();
+        let report = execute(plan, &|| !first.exists(), &mut |_| {});
+        assert!(report.cancelled);
+        assert_eq!(report.items[0].outcome, Outcome::Cancelled);
+        assert!(!first.exists() && second.exists());
     }
     #[test]
     fn moving_uses_confirmed_destinations_and_protects_registered_roots() {
@@ -1310,7 +1415,7 @@ mod tests {
         ));
     }
     #[test]
-    fn copy_coalesces_parent_selection_and_refuses_linked_subtrees_and_invalid_names() {
+    fn copy_coalesces_parent_selection_and_file_actions_refuse_linked_subtrees_and_invalid_names() {
         let f = Fixture::new();
         fs::create_dir_all(f.0.join("source/sub")).unwrap();
         fs::create_dir(f.0.join("to")).unwrap();
@@ -1343,6 +1448,22 @@ mod tests {
             execute(plan, &|| false, &mut |_| {}).items[0].outcome,
             Outcome::Failed(_)
         ));
+        let deletion = prepare(
+            Request {
+                action: Action::Delete { permanent: true },
+                paths: vec![f.0.join("source")],
+                protected: vec![f.0.clone()],
+            },
+            &|| false,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(matches!(
+            execute(deletion, &|| false, &mut |_| {}).items[0].outcome,
+            Outcome::Failed(_)
+        ));
+        assert_eq!(fs::read(f.0.join("source/sub/a")).unwrap(), b"12345");
+        assert_eq!(fs::read(f.0.join("to/source/sub/a")).unwrap(), b"12345");
         fs::remove_dir(link).unwrap();
         for name in ["..", "CON.txt", "name.", "a/b", "x:y", "LPT¹"] {
             assert!(validate_name(OsStr::new(name)).is_err());

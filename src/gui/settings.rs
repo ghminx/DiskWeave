@@ -232,7 +232,7 @@ impl DiskWeaveApp {
                                 "Enter  폴더 이동 / 파일 열기",
                                 "Ctrl+A  목록 전체 선택",
                                 "Ctrl+Shift+C  경로 복사",
-                                "F2  이름 변경 · Delete  휴지통 확인",
+                                "F2  이름 변경 · Delete  삭제 확인",
                             ] {
                                 ui.label(text);
                             }

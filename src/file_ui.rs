@@ -38,6 +38,7 @@ pub struct Dialog {
     pub name: String,
     pub destination: String,
     transfer_choice: bool,
+    permanent_delete: bool,
     context: Context,
     expected: Option<(crate::metadata::Identity, bool)>,
 }
@@ -46,7 +47,6 @@ pub struct FileUi {
     pub copy_requested: Option<Option<Vec<PathBuf>>>,
     pub importing: bool,
     pub drop_requested: Option<(Vec<PathBuf>, PathBuf)>,
-    pub delete_confirmed: bool,
     pub dialog: Option<Dialog>,
     pub requested: Option<(Kind, Option<Vec<PathBuf>>)>,
     pub visible: bool,
@@ -107,11 +107,6 @@ fn path_card(ui: &mut egui::Ui, label: &str, path: &std::path::Path) {
 }
 
 impl FileUi {
-    pub fn execution_allowed(&self, plan: &crate::file_ops::Plan) -> bool {
-        (!matches!(plan.action, Action::Recycle) || self.delete_confirmed)
-            && (!plan.items.iter().any(|i| i.collision == Collision::Replace)
-                || self.replace_confirmed)
-    }
     pub fn route_drop(
         &mut self,
         paths: Vec<PathBuf>,
@@ -171,13 +166,13 @@ impl FileUi {
             name,
             destination,
             transfer_choice: false,
+            permanent_delete: false,
             context,
             expected: None,
         });
         self.visible = false;
         self.error = None;
         self.replace_confirmed = false;
-        self.delete_confirmed = false;
         Ok(())
     }
     pub fn begin_search_recycle(
@@ -209,7 +204,9 @@ impl FileUi {
                     name: d.name.clone().into(),
                 }
             }
-            Kind::Recycle => Action::Recycle,
+            Kind::Recycle => Action::Delete {
+                permanent: d.permanent_delete,
+            },
             Kind::Copy | Kind::Move => {
                 if d.destination.trim().is_empty() {
                     return Err(io::Error::other("목적지 폴더를 지정하세요"));
@@ -282,7 +279,12 @@ impl FileUi {
                     Kind::Rename => count == 1,
                     Kind::Copy | Kind::Move | Kind::Recycle => count > 0,
                 };
-            if crate::ui_style::menu_action(ui, kind.label(), available).clicked() {
+            let label = if kind == Kind::Recycle {
+                "삭제…"
+            } else {
+                kind.label()
+            };
+            if crate::ui_style::menu_action(ui, label, available).clicked() {
                 self.requested = Some((kind, paths.clone()));
                 ui.close();
             }
@@ -333,15 +335,22 @@ impl FileUi {
                 .frame(dialog_frame())
                 .show(ctx, |ui| {
                     ui.set_width(width);
-                    let title = if d.transfer_choice {
+                    let deleting = d.kind == Kind::Recycle;
+                    let title = if deleting && d.permanent_delete {
+                        "영구 삭제"
+                    } else if d.transfer_choice {
                         "파일 복사·이동"
                     } else {
                         d.kind.label()
                     };
-                    dialog_heading(ui, title, d.kind == Kind::Folder, d.kind == Kind::Recycle);
+                    dialog_heading(ui, title, d.kind == Kind::Folder, deleting);
                     ui.add_space(8.0);
                     egui::ScrollArea::vertical()
-                        .max_height(body_height)
+                        .max_height(if deleting {
+                            (body_height - 72.0).max(48.0)
+                        } else {
+                            body_height
+                        })
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 8.0;
                             if d.transfer_choice {
@@ -451,27 +460,45 @@ impl FileUi {
                                 ui.colored_label(egui::Color32::from_rgb(255, 145, 140), error);
                             }
                         });
+                    if deleting {
+                        ui.add_space(8.0);
+                        ui.scope(|ui| {
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            ui.small("폴더를 삭제하면 하위 항목도 함께 삭제됩니다.");
+                            ui.checkbox(&mut d.permanent_delete, "영구 삭제");
+                            if d.permanent_delete {
+                                ui.colored_label(
+                                    egui::Color32::LIGHT_RED,
+                                    "휴지통을 거치지 않습니다. 작업을 되돌릴 수 없습니다.",
+                                );
+                            }
+                        });
+                    }
                     dialog_footer(ui, |ui| {
                         let action = match d.kind {
                             Kind::Folder => "생성 확인",
                             Kind::Rename => "이름 변경 확인",
                             Kind::Copy => "복사 확인",
                             Kind::Move => "이동 확인",
-                            Kind::Recycle => "휴지통 이동 확인",
+                            Kind::Recycle if d.permanent_delete => "영구 삭제 실행",
+                            Kind::Recycle => "휴지통으로 이동",
                         };
-                        submit = ui.add(dialog_action(action, false)).clicked();
+                        submit = ui.add(dialog_action(action, deleting)).clicked();
                         cancel = ui.button("취소").clicked();
                     });
                 });
             if cancel {
                 self.dialog = None;
             }
-            if submit {
+            if submit && !cancel {
                 let expected = self.dialog.as_ref().and_then(|dialog| dialog.expected);
-                match self
-                    .request()
-                    .and_then(|request| job.prepare(request, expected))
-                {
+                match self.request().and_then(|request| {
+                    if matches!(request.action, Action::Delete { .. }) {
+                        job.delete_confirmed(request, expected)
+                    } else {
+                        job.prepare(request, expected)
+                    }
+                }) {
                     Ok(()) => {
                         self.dialog = None;
                         self.visible = true;
@@ -488,6 +515,14 @@ impl FileUi {
         let mut cancel = false;
         let confirming = job.phase == crate::file_job::Phase::Confirming;
         let working = job.working();
+        let deletion_status = job.permanent_delete.filter(|_| working).map(|permanent| {
+            let stage = match (job.phase, permanent) {
+                (crate::file_job::Phase::Running, true) => "영구 삭제 중",
+                (crate::file_job::Phase::Running, false) => "휴지통으로 이동 중",
+                (phase, _) => phase.label(),
+            };
+            (stage, permanent, job.elapsed(), job.progress())
+        });
         let status_height = if working || job.report.is_some() {
             220.0
         } else {
@@ -499,7 +534,7 @@ impl FileUi {
                     ui,
                     plan.action.label(),
                     matches!(plan.action, Action::NewFolder { .. }),
-                    matches!(plan.action, Action::Recycle),
+                    false,
                 );
             } else if job.report.is_none() {
                 if job.phase == crate::file_job::Phase::Idle {
@@ -518,7 +553,7 @@ impl FileUi {
                 let p = job.progress();
                 ui.horizontal(|ui| {
                     crate::ui_style::activity_indicator(ui);
-                    ui.label(format!("{:.1}초", job.elapsed()));
+                    ui.label(format!("경과 {:.1}초", job.elapsed()));
                 });
                 ui.add(egui::Label::new(p.current.display().to_string()).wrap());
                 if p.total > 0 {
@@ -561,31 +596,7 @@ impl FileUi {
                             ui.vertical(|ui| {
                                 ui.set_min_height(row_height);
                                 let item = &plan.items[row];
-                                if matches!(plan.action, Action::Recycle) {
-                                    dialog_card().show(ui, |ui| {
-                                        ui.set_min_width(ui.available_width());
-                                        let path = item.path.display().to_string();
-                                        let name = item.path.file_name().map_or_else(
-                                            || path.clone(),
-                                            |name| name.to_string_lossy().into_owned(),
-                                        );
-                                        ui.add(
-                                            egui::Label::new(egui::RichText::new(name).strong())
-                                                .truncate(),
-                                        )
-                                        .on_hover_text(&path);
-                                        if let Some(parent) = item.path.parent() {
-                                            let parent = parent.display().to_string();
-                                            ui.add(
-                                                egui::Label::new(
-                                                    egui::RichText::new(&parent).color(MUTED),
-                                                )
-                                                .truncate(),
-                                            )
-                                            .on_hover_text(parent);
-                                        }
-                                    });
-                                } else if single_change {
+                                if single_change {
                                     let destination_label = if item.existing.is_some() {
                                         "대상 경로"
                                     } else {
@@ -656,20 +667,6 @@ impl FileUi {
                             });
                         }
                     });
-                let deleting = matches!(plan.action, Action::Recycle);
-                if deleting {
-                    if plan
-                        .items
-                        .iter()
-                        .any(|item| item.source.as_ref().is_some_and(|source| source.directory))
-                    {
-                        ui.colored_label(
-                            egui::Color32::from_rgb(255, 174, 182),
-                            "폴더는 하위 항목까지 함께 이동합니다.",
-                        );
-                    }
-                    ui.checkbox(&mut self.delete_confirmed, "휴지통 이동에 동의합니다");
-                }
                 let replace = plan.items.iter().any(|i| i.collision == Collision::Replace);
                 if replace {
                     ui.checkbox(
@@ -680,8 +677,8 @@ impl FileUi {
                 dialog_footer(ui, |ui| {
                     confirm = ui
                         .add_enabled(
-                            self.execution_allowed(plan),
-                            dialog_action(plan.action.label(), deleting || replace),
+                            !replace || self.replace_confirmed,
+                            dialog_action(plan.action.label(), replace),
                         )
                         .clicked();
                     cancel = ui.button("취소").clicked();
@@ -777,7 +774,7 @@ impl FileUi {
                                 .on_hover_text(detail);
                                 path_preview(ui, path);
                                 if item.source.is_some()
-                                    && !matches!(report.action, Some(Action::Recycle))
+                                    && !matches!(report.action, Some(Action::Delete { .. }))
                                 {
                                     let target = format!("→ {}", item.destination.display());
                                     ui.add(egui::Label::new(&target).truncate())
@@ -815,10 +812,46 @@ impl FileUi {
                 .collapsible(false)
                 .show(ctx, |ui| {
                     if working {
-                        let footer_height = ui.spacing().interact_size.y + 36.0;
-                        egui::ScrollArea::vertical()
-                            .max_height((ui.available_height() - footer_height).max(26.0))
-                            .show(ui, contents);
+                        if let Some((stage, permanent, elapsed, p)) = &deletion_status {
+                            let measurable = p.total > 0 && (*permanent || p.total > 1);
+                            ui.heading(*stage);
+                            ui.add_space(6.0);
+                            ui.horizontal_wrapped(|ui| {
+                                if measurable {
+                                    let percent = p.completed.saturating_mul(100) / p.total;
+                                    let detail = if *permanent {
+                                        "삭제"
+                                    } else {
+                                        "선택 항목 처리"
+                                    };
+                                    ui.label(format!(
+                                        "{detail} {} / {}개 · {percent}%",
+                                        p.completed, p.total
+                                    ));
+                                }
+                                ui.small(format!("경과 {elapsed:.1}초"));
+                            });
+                            ui.add_space(6.0);
+                            if measurable {
+                                ui.add(
+                                    egui::ProgressBar::new(p.completed as f32 / p.total as f32)
+                                        .desired_height(6.0)
+                                        .fill(ACCENT),
+                                );
+                            } else {
+                                crate::ui_style::activity_bar(ui);
+                            }
+                            ui.add_space(6.0);
+                            if !p.current.as_os_str().is_empty() {
+                                path_preview(ui, &p.current);
+                            }
+                            ui.add_space(6.0);
+                        } else {
+                            let footer_height = ui.spacing().interact_size.y + 36.0;
+                            egui::ScrollArea::vertical()
+                                .max_height((ui.available_height() - footer_height).max(26.0))
+                                .show(ui, contents);
+                        }
                         ui.small("이미 완료한 변경은 유지됩니다.");
                         dialog_footer(ui, |ui| ui.button("남은 작업 취소").clicked())
                     } else {
@@ -856,7 +889,7 @@ mod tests {
         let mut job = Controller::default();
         job.phase = crate::file_job::Phase::Finished;
         job.report = Some(crate::file_ops::Report {
-            action: Some(Action::Recycle),
+            action: Some(Action::Delete { permanent: false }),
             items: vec![crate::file_ops::ItemResult {
                 source: Some("C:\\fixture\\link".into()),
                 destination: std::path::PathBuf::new(),
@@ -961,7 +994,7 @@ mod tests {
                 Some(Kind::Rename) => Some("이름 변경 확인"),
                 Some(Kind::Copy) => Some("복사 확인"),
                 Some(Kind::Move) => Some("이동 확인"),
-                Some(Kind::Recycle) => Some("휴지통 이동 확인"),
+                Some(Kind::Recycle) => Some("영구 삭제"),
             } {
                 assert!(visible(label), "{title}");
             }
@@ -969,7 +1002,7 @@ mod tests {
     }
 
     #[test]
-    fn recycling_requires_explicit_confirmation_and_blocks_saved_results() {
+    fn deletion_defaults_to_recycle_each_time_and_blocks_saved_results() {
         let root = std::env::temp_dir().join(format!(
             "diskweave-ui-confirm-{}-{}",
             std::process::id(),
@@ -988,13 +1021,20 @@ mod tests {
             writable: true,
         };
         state.begin(Kind::Recycle, context.clone()).unwrap();
-        let plan =
-            crate::file_ops::prepare(state.request().unwrap(), &|| false, &mut |_| {}).unwrap();
-        assert!(!state.execution_allowed(&plan));
-        state.delete_confirmed = true;
-        assert!(state.execution_allowed(&plan));
+        assert!(matches!(
+            state.request().unwrap().action,
+            Action::Delete { permanent: false }
+        ));
+        state.dialog.as_mut().unwrap().permanent_delete = true;
+        assert!(matches!(
+            state.request().unwrap().action,
+            Action::Delete { permanent: true }
+        ));
         state.begin(Kind::Recycle, context.clone()).unwrap();
-        assert!(!state.execution_allowed(&plan));
+        assert!(matches!(
+            state.request().unwrap().action,
+            Action::Delete { permanent: false }
+        ));
         let mut saved = context;
         saved.writable = false;
         assert!(state.begin(Kind::Recycle, saved).is_err());

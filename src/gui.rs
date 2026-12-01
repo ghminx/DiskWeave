@@ -866,7 +866,7 @@ impl DiskWeaveApp {
                     self.file_ui.visible = false;
                     self.completion_toast_until = Some(Instant::now() + Duration::from_secs(1));
                 }
-                if matches!(report.action, Some(crate::file_ops::Action::Recycle)) {
+                if matches!(report.action, Some(crate::file_ops::Action::Delete { .. })) {
                     for item in report.items.iter().filter(|item| item.succeeded()) {
                         if let Some(path) = &item.source {
                             self.quick.remove_recycled(path);
@@ -4877,6 +4877,71 @@ mod session_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn confirming_permanent_deletion_runs_without_a_second_prompt() {
+        let fixture = crate::duplicates::tests::Fixture::new();
+        let path = fixture.0.join("delete.txt");
+        std::fs::write(&path, b"temporary test file").unwrap();
+        let mut view = crate::file_ui::FileUi::default();
+        view.begin(
+            crate::file_ui::Kind::Recycle,
+            crate::file_ui::Context {
+                paths: vec![path.clone()],
+                current: Some(fixture.0.clone()),
+                protected: vec![fixture.0.clone()],
+                writable: true,
+            },
+        )
+        .unwrap();
+        let mut job = crate::file_job::Controller::default();
+        let ctx = egui::Context::default();
+        crate::ui_style::apply(&ctx);
+        ctx.global_style_mut(|style| style.animation_time = 0.0);
+        {
+            let mut draw = |events| {
+                let mut frame = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(480.0, 320.0),
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |_| view.show(&ctx, &mut job),
+                );
+                frame.textures_delta.clear();
+                frame
+            };
+            draw(Vec::new());
+            let frame = draw(Vec::new());
+            assert!(visible_text(&frame, "영구 삭제 실행").is_none());
+            let toggle = visible_text(&frame, "영구 삭제").unwrap();
+            click_at(&mut draw, toggle.center());
+            let frame = draw(Vec::new());
+            assert!(visible_text(
+                &frame,
+                "휴지통을 거치지 않습니다. 작업을 되돌릴 수 없습니다."
+            )
+            .is_some());
+            assert!(path.exists());
+            let execute = visible_text(&frame, "영구 삭제 실행").unwrap();
+            click_at(&mut draw, execute.center());
+        }
+
+        assert!(view.dialog.is_none());
+        assert_eq!(job.phase, crate::file_job::Phase::Preparing);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while job.working() {
+            job.poll();
+            assert_ne!(job.phase, crate::file_job::Phase::Confirming);
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(job.report.as_ref().unwrap().items[0].succeeded());
+        assert!(!path.exists());
     }
 
     #[test]
