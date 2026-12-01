@@ -92,6 +92,20 @@ fn show_path(ui: &mut egui::Ui, path: &std::path::Path) {
     }
 }
 
+fn path_preview(ui: &mut egui::Ui, path: &std::path::Path) {
+    let path = path.display().to_string();
+    ui.add(egui::Label::new(&path).truncate())
+        .on_hover_text(path);
+}
+
+fn path_card(ui: &mut egui::Ui, label: &str, path: &std::path::Path) {
+    dialog_card().show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.small(label);
+        path_preview(ui, path);
+    });
+}
+
 impl FileUi {
     pub fn execution_allowed(&self, plan: &crate::file_ops::Plan) -> bool {
         (!matches!(plan.action, Action::Recycle) || self.delete_confirmed)
@@ -495,7 +509,10 @@ impl FileUi {
                 }
             }
             if let Some(error) = &job.error {
-                ui.add(egui::Label::new(error).wrap());
+                dialog_card().show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.add(egui::Label::new(error).wrap());
+                });
             }
             if working {
                 let p = job.progress();
@@ -521,96 +538,122 @@ impl FileUi {
                 }
             }
             if let Some(plan) = &mut job.plan {
+                let compares_paths = matches!(
+                    plan.action,
+                    Action::Copy { .. } | Action::Move { .. } | Action::Rename { .. }
+                );
+                let single_change = compares_paths && plan.items.len() == 1;
                 if plan.items.len() > 1 {
                     ui.strong(format!("대상 {}개", plan.items.len()));
+                    if compares_paths {
+                        ui.columns(2, |columns| {
+                            columns[0].small("원본");
+                            columns[1].small("대상 경로");
+                        });
+                    }
                 }
+                let row_height = if single_change { 146.0 } else { 84.0 };
                 egui::ScrollArea::vertical()
                     .id_salt("operation_plan")
                     .max_height((viewport.height() - 220.0).clamp(84.0, 260.0))
-                    .show_rows(ui, 84.0, plan.items.len(), |ui, rows| {
+                    .show_rows(ui, row_height, plan.items.len(), |ui, rows| {
                         for row in rows {
-                            let item = &plan.items[row];
-                            if matches!(plan.action, Action::Recycle) {
-                                dialog_card().show(ui, |ui| {
-                                    ui.set_min_width(ui.available_width());
-                                    let path = item.path.display().to_string();
-                                    let name = item.path.file_name().map_or_else(
-                                        || path.clone(),
-                                        |name| name.to_string_lossy().into_owned(),
-                                    );
-                                    ui.add(
-                                        egui::Label::new(egui::RichText::new(name).strong())
-                                            .truncate(),
-                                    )
-                                    .on_hover_text(&path);
-                                    if let Some(parent) = item.path.parent() {
-                                        let parent = parent.display().to_string();
+                            ui.vertical(|ui| {
+                                ui.set_min_height(row_height);
+                                let item = &plan.items[row];
+                                if matches!(plan.action, Action::Recycle) {
+                                    dialog_card().show(ui, |ui| {
+                                        ui.set_min_width(ui.available_width());
+                                        let path = item.path.display().to_string();
+                                        let name = item.path.file_name().map_or_else(
+                                            || path.clone(),
+                                            |name| name.to_string_lossy().into_owned(),
+                                        );
                                         ui.add(
-                                            egui::Label::new(
-                                                egui::RichText::new(&parent).color(MUTED),
-                                            )
-                                            .truncate(),
+                                            egui::Label::new(egui::RichText::new(name).strong())
+                                                .truncate(),
                                         )
-                                        .on_hover_text(parent);
-                                    }
-                                });
-                            } else {
-                                ui.add(
-                                    egui::Label::new(item.path.display().to_string()).truncate(),
-                                )
-                                .on_hover_text(item.path.display().to_string());
-                                let path = format!("→ {}", item.destination.display());
-                                ui.add(egui::Label::new(&path).truncate())
-                                    .on_hover_text(path);
-                            }
-                            if let Some(issue) = &item.issue {
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(issue)
-                                            .color(egui::Color32::from_rgb(255, 145, 140)),
-                                    )
-                                    .truncate(),
-                                )
-                                .on_hover_text(issue);
-                            } else if let Some(existing) = &item.existing {
-                                let mut choice = item.collision;
-                                egui::ComboBox::from_id_salt(("operation_collision", row))
-                                    .selected_text(match choice {
-                                        Collision::Skip => "건너뛰기",
-                                        Collision::KeepBoth => "다른 이름으로 보관",
-                                        Collision::Replace => "파일 바꾸기",
-                                    })
-                                    .show_ui(ui, |ui| {
-                                        ui.selectable_value(
-                                            &mut choice,
-                                            Collision::Skip,
-                                            "건너뛰기",
-                                        );
-                                        ui.selectable_value(
-                                            &mut choice,
-                                            Collision::KeepBoth,
-                                            "다른 이름으로 보관",
-                                        );
-                                        if !existing.directory
-                                            && item.source.as_ref().is_some_and(|s| !s.directory)
-                                        {
-                                            ui.selectable_value(
-                                                &mut choice,
-                                                Collision::Replace,
-                                                "파일 바꾸기",
-                                            );
+                                        .on_hover_text(&path);
+                                        if let Some(parent) = item.path.parent() {
+                                            let parent = parent.display().to_string();
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(&parent).color(MUTED),
+                                                )
+                                                .truncate(),
+                                            )
+                                            .on_hover_text(parent);
                                         }
                                     });
-                                if choice == Collision::Replace {
-                                    ui.small(format!("기존 파일: {} B", existing.bytes));
+                                } else if single_change {
+                                    let destination_label = if item.existing.is_some() {
+                                        "대상 경로"
+                                    } else {
+                                        "변경 후"
+                                    };
+                                    path_card(ui, "원본", &item.path);
+                                    ui.add_space(8.0);
+                                    path_card(ui, destination_label, &item.destination);
+                                } else if compares_paths {
+                                    ui.columns(2, |columns| {
+                                        path_preview(&mut columns[0], &item.path);
+                                        path_preview(&mut columns[1], &item.destination);
+                                    });
+                                } else {
+                                    path_preview(ui, &item.destination);
                                 }
-                                if choice != item.collision {
-                                    if let Err(error) = plan.resolve(row, choice) {
-                                        self.error = Some(error.to_string());
+                                if let Some(issue) = &item.issue {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(issue)
+                                                .color(egui::Color32::from_rgb(255, 145, 140)),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(issue);
+                                } else if let Some(existing) = &item.existing {
+                                    let mut choice = item.collision;
+                                    egui::ComboBox::from_id_salt(("operation_collision", row))
+                                        .selected_text(match choice {
+                                            Collision::Skip => "건너뛰기",
+                                            Collision::KeepBoth => "다른 이름으로 보관",
+                                            Collision::Replace => "파일 바꾸기",
+                                        })
+                                        .show_ui(ui, |ui| {
+                                            ui.selectable_value(
+                                                &mut choice,
+                                                Collision::Skip,
+                                                "건너뛰기",
+                                            );
+                                            ui.selectable_value(
+                                                &mut choice,
+                                                Collision::KeepBoth,
+                                                "다른 이름으로 보관",
+                                            );
+                                            if !existing.directory
+                                                && item
+                                                    .source
+                                                    .as_ref()
+                                                    .is_some_and(|s| !s.directory)
+                                            {
+                                                ui.selectable_value(
+                                                    &mut choice,
+                                                    Collision::Replace,
+                                                    "파일 바꾸기",
+                                                );
+                                            }
+                                        });
+                                    if choice == Collision::Replace {
+                                        ui.small(format!("기존 파일: {} B", existing.bytes));
+                                    }
+                                    if choice != item.collision {
+                                        if let Err(error) = plan.resolve(row, choice) {
+                                            self.error = Some(error.to_string());
+                                        }
                                     }
                                 }
-                            }
-                            ui.separator();
+                                ui.separator();
+                            });
                         }
                     });
                 let deleting = matches!(plan.action, Action::Recycle);
@@ -666,80 +709,82 @@ impl FileUi {
                     .iter()
                     .filter(|i| i.outcome == Outcome::NotProcessed)
                     .count();
-                if job.phase == crate::file_job::Phase::Cancelled {
-                    ui.heading("파일 작업 취소됨");
+                let title = if job.phase == crate::file_job::Phase::Cancelled {
+                    "파일 작업 취소됨"
                 } else if failed > 0 {
-                    ui.heading(
-                        egui::RichText::new(if succeeded == 0 {
-                            "파일 작업 실패"
-                        } else {
-                            "일부 파일 작업 실패"
-                        })
-                        .color(egui::Color32::LIGHT_RED),
-                    );
+                    if succeeded == 0 {
+                        "파일 작업 실패"
+                    } else {
+                        "일부 파일 작업 실패"
+                    }
                 } else if skipped > 0 {
-                    ui.heading("건너뛴 항목이 있습니다");
+                    "건너뛴 항목이 있습니다"
                 } else {
-                    ui.heading("파일 작업 완료");
-                }
-                if let Some(action) = &report.action {
-                    ui.label(action.label());
-                }
-                ui.label(format!(
-                    "완료 {succeeded} · 건너뜀 {skipped} · 실패 {failed}"
-                ));
-                if cancelled + pending > 0 {
-                    ui.label(format!("취소 {cancelled} · 미처리 {pending}"));
-                }
+                    "파일 작업 완료"
+                };
+                dialog_card().show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    let title_color = if failed > 0 {
+                        egui::Color32::LIGHT_RED
+                    } else {
+                        crate::ui_style::TEXT
+                    };
+                    ui.heading(egui::RichText::new(title).color(title_color));
+                    if let Some(action) = &report.action {
+                        ui.weak(action.label());
+                    }
+                    ui.label(format!(
+                        "완료 {succeeded} · 건너뜀 {skipped} · 실패 {failed}"
+                    ));
+                    if cancelled + pending > 0 {
+                        ui.label(format!("취소 {cancelled} · 미처리 {pending}"));
+                    }
+                });
                 egui::ScrollArea::vertical()
                     .id_salt("operation_results")
                     .max_height(260.0)
-                    .show_rows(ui, 64.0, report.items.len(), |ui, rows| {
+                    .show_rows(ui, 84.0, report.items.len(), |ui, rows| {
                         for row in rows {
                             let item = &report.items[row];
-                            ui.add(
-                                egui::Label::new(
-                                    item.source
-                                        .as_ref()
-                                        .unwrap_or(&item.destination)
-                                        .display()
-                                        .to_string(),
-                                )
-                                .truncate(),
-                            )
-                            .on_hover_text(
-                                item.source
-                                    .as_ref()
-                                    .unwrap_or(&item.destination)
-                                    .display()
-                                    .to_string(),
-                            );
-                            if matches!(report.action, Some(Action::Recycle)) {
-                                ui.small("→ 휴지통");
-                            } else {
-                                let path = format!("→ {}", item.destination.display());
-                                ui.add(egui::Label::new(&path).truncate())
-                                    .on_hover_text(path);
-                            }
-                            let outcome = match &item.outcome {
-                                Outcome::Completed => "완료",
-                                Outcome::Skipped => "건너뜀",
-                                Outcome::Cancelled => "취소됨",
-                                Outcome::NotProcessed => "미처리",
-                                Outcome::Failed(error) => error,
-                            };
-                            let detail = item.note.as_deref().unwrap_or(outcome);
-                            let detail_color = if matches!(&item.outcome, Outcome::Failed(_)) {
-                                egui::Color32::LIGHT_RED
-                            } else {
-                                crate::ui_style::TEXT
-                            };
-                            ui.add(
-                                egui::Label::new(egui::RichText::new(detail).color(detail_color))
+                            ui.vertical(|ui| {
+                                ui.set_min_height(84.0);
+                                let path = item.source.as_deref().unwrap_or(&item.destination);
+                                let name = path.file_name().unwrap_or(path.as_os_str());
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(name.to_string_lossy()).strong(),
+                                    )
                                     .truncate(),
-                            )
-                            .on_hover_text(detail);
-                            ui.separator();
+                                )
+                                .on_hover_text(path.display().to_string());
+                                let outcome = match &item.outcome {
+                                    Outcome::Completed => "완료",
+                                    Outcome::Skipped => "건너뜀",
+                                    Outcome::Cancelled => "취소됨",
+                                    Outcome::NotProcessed => "미처리",
+                                    Outcome::Failed(error) => error,
+                                };
+                                let detail = item.note.as_deref().unwrap_or(outcome);
+                                let color = if matches!(item.outcome, Outcome::Failed(_)) {
+                                    egui::Color32::LIGHT_RED
+                                } else {
+                                    crate::ui_style::TEXT
+                                };
+                                ui.add(
+                                    egui::Label::new(egui::RichText::new(detail).color(color))
+                                        .truncate(),
+                                )
+                                .on_hover_text(detail);
+                                path_preview(ui, path);
+                                if item.source.is_some()
+                                    && !matches!(report.action, Some(Action::Recycle))
+                                {
+                                    let target = format!("→ {}", item.destination.display());
+                                    ui.add(egui::Label::new(&target).truncate())
+                                        .on_hover_text(target);
+                                }
+                                ui.separator();
+                            });
                         }
                     });
             }
@@ -834,17 +879,21 @@ mod tests {
             );
             frame.textures_delta.clear();
             if time > 1.0 {
-                for label in ["파일 작업 실패", "연결된 경로는 변경할 수 없습니다"]
-                {
-                    assert!(
-                        frame.shapes.iter().any(|shape| {
-                            matches!(&shape.shape, egui::Shape::Text(text)
-                            if text.galley.text() == label
-                                && shape.clip_rect.contains_rect(text.visual_bounding_rect()))
-                        }),
-                        "{label}"
-                    );
-                }
+                let bounds = |label| {
+                    frame.shapes.iter().find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.text() == label => {
+                            let rect = text.visual_bounding_rect();
+                            shape.clip_rect.contains_rect(rect).then_some(rect)
+                        }
+                        _ => None,
+                    })
+                };
+                let summary = bounds("파일 작업 실패").unwrap();
+                let name = bounds("link").unwrap();
+                let reason = bounds("연결된 경로는 변경할 수 없습니다").unwrap();
+                let path = bounds(r"C:\fixture\link").unwrap();
+                assert!(summary.bottom() < name.top());
+                assert!(name.bottom() < reason.top() && reason.bottom() < path.top());
             }
         }
         assert!(state.visible);

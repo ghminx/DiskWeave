@@ -36,15 +36,6 @@ impl Controller {
         (self.receiver.is_some() && self.pending.contains_key(&location))
             || self.waiting.is_some_and(|(id, _)| id == location)
     }
-    pub fn label(&self) -> &str {
-        if self.busy() {
-            "분석 목록 갱신 중"
-        } else if !self.errors.is_empty() {
-            "목록 갱신 실패 · 갱신 필요"
-        } else {
-            "목록 갱신 완료"
-        }
-    }
     pub fn begin(
         &mut self,
         locations: &Locations,

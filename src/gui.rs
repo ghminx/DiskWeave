@@ -900,6 +900,45 @@ impl DiskWeaveApp {
             self.locations_view.preserve_live_selection(&self.scan);
         }
     }
+
+    fn file_refresh_progress(&mut self, ui: &mut egui::Ui) {
+        crate::ui_style::activity_indicator(ui);
+        ui.small("분석 목록 갱신 중");
+        if ui.small_button("갱신 취소").clicked() {
+            self.file_refresh.cancel(&mut self.scan);
+        }
+    }
+
+    fn file_refresh_errors(&mut self, ctx: &egui::Context) {
+        if self.file_refresh.busy() || self.file_refresh.errors.is_empty() {
+            return;
+        }
+        let viewport = ctx.content_rect();
+        egui::Window::new("분석 목록 갱신 확인")
+            .id(egui::Id::unique("file_refresh_errors"))
+            .frame(crate::ui_style::dialog_frame())
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .auto_sized()
+            .collapsible(false)
+            .show(ctx, |ui| {
+                ui.set_width((viewport.width() - 72.0).min(420.0));
+                egui::ScrollArea::vertical()
+                    .max_height((viewport.height() * 0.4).min(220.0))
+                    .show(ui, |ui| {
+                        for (index, error) in self.file_refresh.errors.iter().enumerate() {
+                            if index > 0 {
+                                ui.separator();
+                            }
+                            ui.add(egui::Label::new(error).wrap());
+                        }
+                    });
+                crate::ui_style::dialog_footer(ui, |ui| {
+                    if ui.button("확인").clicked() {
+                        self.file_refresh.errors.clear();
+                    }
+                });
+            });
+    }
     fn replace_live_result(
         &mut self,
         old: Option<&ScanResult>,
@@ -1777,21 +1816,24 @@ impl DiskWeaveApp {
                             ui.add(egui::Label::new(plan.path.display().to_string()).wrap());
                         });
                         ui.add_space(12.0);
-                        ui.strong(format!("교체할 분석 결과 ({}곳)", plan.overlaps.len()));
-                        ui.add_space(4.0);
-                        for entry in plan
-                            .overlaps
-                            .iter()
-                            .take(3)
-                            .filter_map(|id| self.scan.get(*id))
-                        {
-                            let path = entry.path.display().to_string();
-                            ui.add(egui::Label::new(&path).truncate())
-                                .on_hover_text(path);
-                        }
-                        if plan.overlaps.len() > 3 {
-                            ui.small(format!("외 {}곳", plan.overlaps.len() - 3));
-                        }
+                        crate::ui_style::dialog_card().show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            ui.small(format!("교체할 분석 결과 ({}곳)", plan.overlaps.len()));
+                            ui.add_space(4.0);
+                            for entry in plan
+                                .overlaps
+                                .iter()
+                                .take(3)
+                                .filter_map(|id| self.scan.get(*id))
+                            {
+                                let path = entry.path.display().to_string();
+                                ui.add(egui::Label::new(&path).truncate())
+                                    .on_hover_text(path);
+                            }
+                            if plan.overlaps.len() > 3 {
+                                ui.small(format!("외 {}곳", plan.overlaps.len() - 3));
+                            }
+                        });
                         ui.add_space(10.0);
                         ui.small(concat!(
                             "스캔이 완료된 뒤에만 교체합니다. ",
@@ -2278,9 +2320,6 @@ impl DiskWeaveApp {
                 self.file_job.phase.label(),
                 self.file_job.elapsed()
             );
-        }
-        if self.file_refresh.busy() {
-            return self.file_refresh.label().into();
         }
         if !self.scan.is_running()
             && self.tracking.location == self.scan.selected_id()
@@ -3021,8 +3060,13 @@ impl DiskWeaveApp {
                         }
                         let path = &source.scan.folders[folder].path;
                         let display = path.display().to_string();
+                        let copy_width = 68.0;
                         let (rect, response) = ui.allocate_exact_size(
-                            egui::vec2(ui.available_width(), 30.0),
+                            egui::vec2(
+                                (ui.available_width() - copy_width - ui.spacing().item_spacing.x)
+                                    .max(0.0),
+                                30.0,
+                            ),
                             egui::Sense::click(),
                         );
                         let label = self
@@ -3053,6 +3097,13 @@ impl DiskWeaveApp {
                                     }
                                 }
                             });
+                        }
+                        if ui
+                            .add_sized([copy_width, 24.0], egui::Button::new("경로 복사"))
+                            .on_hover_text("현재 폴더의 전체 경로 복사")
+                            .clicked()
+                        {
+                            self.file_ui.copy_requested = Some(Some(vec![path.clone()]));
                         }
                     },
                 );
@@ -4008,6 +4059,10 @@ impl eframe::App for DiskWeaveApp {
                 ui.spacing_mut().interact_size.y = 18.0;
                 ui.spacing_mut().item_spacing.x = 12.0;
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if self.file_refresh.busy() {
+                        self.file_refresh_progress(ui);
+                        return;
+                    }
                     let status = self.status();
                     let status_width = (ui.available_width() * 0.40).min(500.0);
                     ui.scope(|ui| {
@@ -4244,31 +4299,7 @@ impl eframe::App for DiskWeaveApp {
         self.file_ui.show(ui.ctx(), &mut self.file_job);
         self.confirm_root_replacement(ui.ctx());
         self.settings_window(ui.ctx());
-        if self.file_refresh.busy() || !self.file_refresh.errors.is_empty() {
-            egui::Window::new("분석 목록 갱신")
-                .id(egui::Id::unique("file_refresh_status"))
-                .frame(crate::ui_style::dialog_frame())
-                .vscroll(true)
-                .collapsible(false)
-                .show(ui.ctx(), |ui| {
-                    ui.label(self.file_refresh.label());
-                    for error in &self.file_refresh.errors {
-                        ui.add(egui::Label::new(error).wrap());
-                    }
-                    if !self.file_refresh.busy() && ui.button("확인").clicked() {
-                        self.file_refresh.errors.clear();
-                    }
-                    if self.file_refresh.busy() {
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            crate::ui_style::activity_indicator(ui);
-                            if ui.button("목록 갱신 취소").clicked() {
-                                self.file_refresh.cancel(&mut self.scan);
-                            }
-                        });
-                    }
-                });
-        }
+        self.file_refresh_errors(ui.ctx());
         self.refresh_derived();
         if ui.input(|i| !i.events.is_empty()) {
             ui.ctx().request_repaint();
@@ -4302,6 +4333,148 @@ mod session_tests {
             }
             _ => None,
         })
+    }
+
+    fn visible_card(frame: &egui::FullOutput, label: &str) -> Option<egui::Rect> {
+        let label = visible_text(frame, label)?;
+        frame.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect)
+                if rect.fill == crate::ui_style::RAISED && rect.rect.contains_rect(label) =>
+            {
+                Some(rect.rect)
+            }
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn navigation_bar_copies_the_open_folder_even_with_another_item_selected() {
+        let fixture = crate::duplicates::tests::Fixture::new();
+        let folder = fixture.0.join("열린 폴더");
+        std::fs::create_dir_all(folder.join("selected")).unwrap();
+        let mut app = DiskWeaveApp::new();
+        app.scan.start(fixture.0.clone()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.scan.is_running() {
+            app.sync_scan();
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        let source = app.source().unwrap();
+        let id = source
+            .scan
+            .folder_index(std::path::Path::new("열린 폴더"))
+            .unwrap();
+        let selected = source
+            .scan
+            .folder_index(std::path::Path::new("열린 폴더/selected"))
+            .unwrap();
+        app.navigate(id, false);
+        app.detail_target = Some((source.id, source.generation, Item::Folder(selected)));
+
+        let ctx = egui::Context::default();
+        crate::ui_style::apply(&ctx);
+        let mut draw = |events| {
+            let mut frame = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(370.0, 440.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    app.center(ui);
+                    if let Some(Some(paths)) = app.file_ui.copy_requested.take() {
+                        crate::path_copy::copy_to_clipboard(ui.ctx(), &paths).unwrap();
+                    }
+                },
+            );
+            frame.textures_delta.clear();
+            frame
+        };
+        draw(Vec::new());
+        let button =
+            visible_text(&draw(Vec::new()), "경로 복사").expect("상단 현재 폴더 경로 복사 버튼");
+        let output = click_at(&mut draw, button.center());
+        assert!(output
+            .platform_output
+            .commands
+            .iter()
+            .any(|command| matches!(
+                command, egui::OutputCommand::CopyText(path) if path == folder.to_str().unwrap()
+            )));
+    }
+
+    #[test]
+    fn pending_file_refresh_keeps_cancel_in_the_status_row_and_shows_errors_afterward() {
+        let fixture = crate::duplicates::tests::Fixture::new();
+        let mut app = DiskWeaveApp::new();
+        app.scan.start(fixture.0.clone()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app.scan.is_running() {
+            app.sync_scan();
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        let id = app.scan.selected_id().unwrap();
+        let previous = app.source().unwrap().scan;
+        app.file_refresh
+            .begin(&app.scan, &[fixture.0.join("changed")], None)
+            .unwrap();
+        let ctx = egui::Context::default();
+        crate::ui_style::apply(&ctx);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(760.0, 500.0));
+        let mut draw = |events| {
+            let mut frame = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::Panel::bottom("test_status")
+                        .exact_size(26.0)
+                        .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 4)))
+                        .show(ui, |ui| {
+                            ui.spacing_mut().interact_size.y = 18.0;
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    if app.file_refresh.busy() {
+                                        app.file_refresh_progress(ui);
+                                    }
+                                },
+                            );
+                        });
+                    app.file_refresh_errors(ui.ctx());
+                },
+            );
+            frame.textures_delta.clear();
+            frame
+        };
+        draw(Vec::new());
+        let running = draw(Vec::new());
+        let status = visible_text(&running, "분석 목록 갱신 중").unwrap();
+        let cancel = visible_text(&running, "갱신 취소").unwrap();
+        assert!(status.top() >= screen.bottom() - 26.0);
+        assert!(cancel.top() >= screen.bottom() - 26.0);
+        assert!(visible_text(&running, "분석 목록 갱신 확인").is_none());
+        click_at(&mut draw, cancel.center());
+        draw(Vec::new());
+        let errors = draw(Vec::new());
+        assert!(visible_text(&errors, "분석 목록 갱신 확인").is_some());
+        assert!(visible_text(
+            &errors,
+            "파일 작업 후 목록 갱신을 취소했습니다. 다시 스캔하세요"
+        )
+        .is_some());
+        let confirm = visible_text(&errors, "확인").unwrap();
+        click_at(&mut draw, confirm.center());
+        assert!(visible_text(&draw(Vec::new()), "분석 목록 갱신 확인").is_none());
+        assert!(app.scan.get(id).unwrap().stale);
+        assert!(Arc::ptr_eq(&app.source().unwrap().scan, &previous));
     }
 
     #[test]
@@ -4491,6 +4664,7 @@ mod session_tests {
 
         let ctx = egui::Context::default();
         crate::ui_style::apply(&ctx);
+        ctx.global_style_mut(|style| style.animation_time = 0.0);
         let mut draw = |events| {
             let mut frame = ctx.run_ui(
                 egui::RawInput {
@@ -4508,9 +4682,11 @@ mod session_tests {
         };
         draw(Vec::new());
         let frame = draw(Vec::new());
-        let target_label = visible_text(&frame, "새 스캔 대상").unwrap();
-        let overlap_label = visible_text(&frame, "교체할 분석 결과 (1곳)").unwrap();
-        assert!(target_label.bottom() < overlap_label.top());
+        let target_card = visible_card(&frame, "새 스캔 대상").expect("새 스캔 대상 박스");
+        let overlap_card =
+            visible_card(&frame, "교체할 분석 결과 (1곳)").expect("교체할 분석 결과 박스");
+        assert!(target_card.bottom() < overlap_card.top());
+        assert_eq!(target_card.x_range(), overlap_card.x_range());
         let button = visible_text(&frame, "스캔 시작").unwrap();
         let cancel = visible_text(&frame, "취소").unwrap();
         assert!(cancel.right() < button.left());
@@ -4579,6 +4755,8 @@ mod session_tests {
         crate::ui_style::apply(&ctx);
         let mut results = crate::results_ui::ResultsUi::default();
         results.compare_open = true;
+        results.before = Some("C:\\fixture\\before.dwsnap".into());
+        results.after = Some("C:\\fixture\\after.dwsnap".into());
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -4600,6 +4778,144 @@ mod session_tests {
         for label in ["기준 결과", "새 결과", "비교 시작", "닫기"] {
             assert!(visible_text(&frame, label).is_some(), "{label}");
         }
+        let before = visible_card(&frame, "기준 결과").unwrap();
+        let after = visible_card(&frame, "새 결과").unwrap();
+        assert!(before.bottom() < after.top());
+        assert!(before.contains_rect(visible_text(&frame, r"C:\fixture\before.dwsnap").unwrap()));
+        assert!(after.contains_rect(visible_text(&frame, r"C:\fixture\after.dwsnap").unwrap()));
+    }
+
+    #[test]
+    fn file_confirmation_shows_separate_cards_or_comparison_columns() {
+        use crate::file_ops::{self, Action, Request};
+
+        let fixture = crate::duplicates::tests::Fixture::new();
+        let destination = fixture.0.join("saved");
+        std::fs::create_dir(&destination).unwrap();
+        let paths: Vec<_> = (0..24)
+            .map(|index| fixture.0.join(format!("item-{index:02}.txt")))
+            .collect();
+        for path in &paths {
+            std::fs::write(path, b"test").unwrap();
+        }
+        for count in [1, paths.len()] {
+            let ctx = egui::Context::default();
+            crate::ui_style::apply(&ctx);
+            let mut app = DiskWeaveApp::new();
+            app.file_ui.visible = true;
+            app.file_job.phase = crate::file_job::Phase::Confirming;
+            app.file_job.plan = Some(
+                file_ops::prepare(
+                    Request {
+                        action: Action::Copy {
+                            destination: destination.clone(),
+                        },
+                        paths: paths[..count].to_vec(),
+                        protected: Vec::new(),
+                    },
+                    &|| false,
+                    &mut |_| {},
+                )
+                .unwrap(),
+            );
+            let mut draw = |time, events| {
+                ctx.run_ui(
+                    egui::RawInput {
+                        time: Some(time),
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(760.0, 500.0),
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |_| app.file_ui.show(&ctx, &mut app.file_job),
+                )
+            };
+            draw(0.0, Vec::new()).textures_delta.clear();
+            let frame = draw(1.0, Vec::new());
+            assert!(visible_text(&frame, "취소").is_some());
+            assert!(visible_text(&frame, "복사").is_some());
+            if count == 1 {
+                let original = visible_card(&frame, "원본").unwrap();
+                let changed = visible_card(&frame, "변경 후").unwrap();
+                assert!(original.bottom() < changed.top());
+            } else {
+                let original = visible_text(&frame, "원본").unwrap();
+                let target = visible_text(&frame, "대상 경로").unwrap();
+                assert!(original.right() < target.left());
+                assert!(visible_text(&frame, "대상 24개").is_some());
+                let first = visible_text(&frame, &paths[0].display().to_string()).unwrap();
+                let second = visible_text(&frame, &paths[1].display().to_string()).unwrap();
+                assert_eq!(
+                    second.top() - first.top(),
+                    84.0,
+                    "스크롤과 표시 행 높이 일치"
+                );
+                let wheel = |delta| {
+                    vec![
+                        egui::Event::PointerMoved(first.center()),
+                        egui::Event::MouseWheel {
+                            unit: egui::MouseWheelUnit::Point,
+                            delta: egui::vec2(0.0, delta),
+                            phase: egui::TouchPhase::Move,
+                            source: egui::MouseWheelSource::Unknown,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ]
+                };
+                for (time, delta, index) in [(2.0, -924.0, 12), (3.0, -4000.0, 23)] {
+                    draw(time, wheel(delta)).textures_delta.clear();
+                    for frame in 1..20 {
+                        draw(time + f64::from(frame) * 0.016, Vec::new())
+                            .textures_delta
+                            .clear();
+                    }
+                    let frame = draw(time + 0.32, Vec::new());
+                    assert!(visible_text(&frame, &paths[index].display().to_string()).is_some());
+                    assert!(visible_text(&frame, "취소").is_some());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn csv_export_shows_selected_folder_inside_a_card() {
+        let fixture = crate::duplicates::tests::Fixture::new();
+        let target = fixture.0.join("export-folder");
+        std::fs::create_dir(&target).unwrap();
+        let snapshot = fixture.snapshot();
+        let folder = snapshot
+            .scan
+            .folder_index(std::path::Path::new("export-folder"))
+            .unwrap();
+        let mut results = crate::results_ui::ResultsUi::default();
+        results.open_export(crate::results_ui::ExportContext {
+            sources: vec![snapshot],
+            selected: Some(0),
+            folder: Some(folder),
+            ..Default::default()
+        });
+        let ctx = egui::Context::default();
+        crate::ui_style::apply(&ctx);
+        let mut draw = |time| {
+            ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(760.0, 500.0),
+                    )),
+                    ..Default::default()
+                },
+                |_| results.windows(&ctx),
+            )
+        };
+        draw(0.0).textures_delta.clear();
+        let frame = draw(1.0);
+        let card = visible_card(&frame, "내보낼 대상").unwrap();
+        assert!(card.contains_rect(visible_text(&frame, &target.display().to_string()).unwrap()));
+        assert!(visible_text(&frame, "저장 위치 선택…").is_some());
     }
 
     #[test]
