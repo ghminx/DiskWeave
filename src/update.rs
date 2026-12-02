@@ -148,6 +148,7 @@ enum Job {
 pub struct Controller {
     job: Option<Job>,
     offer: Option<Release>,
+    startup_prompt: bool,
     prepared: Option<install::Prepared>,
     status: Option<String>,
 }
@@ -216,15 +217,18 @@ impl Controller {
                 let Some(result) = completed(result) else {
                     return;
                 };
+                let startup = !*manual;
                 let outcome = check_outcome(*manual, result);
                 self.job = None;
                 match outcome {
                     CheckOutcome::Available(release) => {
                         self.offer = Some(release);
+                        self.startup_prompt = startup;
                         self.status = None;
                     }
                     CheckOutcome::Current => {
                         self.offer = None;
+                        self.startup_prompt = false;
                         self.status = Some("설치할 새 버전이 없습니다.".into());
                     }
                     CheckOutcome::Unavailable => self.report_unavailable(),
@@ -255,6 +259,7 @@ impl Controller {
         match prepared.start() {
             Ok(()) => {
                 self.offer = None;
+                self.startup_prompt = false;
                 self.status = Some("업데이트를 적용하고 다시 시작합니다.".into());
                 true
             }
@@ -265,8 +270,76 @@ impl Controller {
         }
     }
 
-    pub fn available_version(&self) -> Option<String> {
-        self.offer.as_ref().map(Release::label)
+    fn start_download(&mut self, ctx: &egui::Context) {
+        let Some(release) = self.offer.clone() else {
+            return;
+        };
+        self.status = None;
+        match worker(ctx, move || install::prepare(&release)) {
+            Ok(result) => self.job = Some(Job::Download(result)),
+            Err(e) => self.status = Some(format!("업데이트를 시작하지 못했습니다. {e}")),
+        }
+    }
+
+    pub fn show_startup_prompt(&mut self, ctx: &egui::Context, idle: bool) -> bool {
+        use crate::ui_style;
+
+        let Some(release) = self.offer.as_ref().filter(|_| self.startup_prompt) else {
+            return false;
+        };
+        let downloading = matches!(self.job, Some(Job::Download(_)));
+        let waiting = self.prepared.is_some();
+        let dialog = egui::Modal::new(egui::Id::unique("startup_update"))
+            .frame(ui_style::dialog_frame())
+            .show(ctx, |ui| {
+                ui.set_width((ctx.viewport_rect().width() - 48.0).clamp(220.0, 350.0));
+                ui.horizontal(|ui| {
+                    let (badge, _) =
+                        ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::hover());
+                    ui.painter().rect_filled(badge, 7.0, ui_style::SELECTED);
+                    ui.painter().text(
+                        badge.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "↻",
+                        egui::FontId::proportional(20.0),
+                        ui_style::ACCENT,
+                    );
+                    ui.heading("업데이트가 있습니다");
+                });
+                ui.add_space(8.0);
+                ui.label(format!("DiskWeave {}로 업데이트할까요?", release.label()));
+                ui.small("업데이트가 끝나면 앱이 다시 시작됩니다.");
+                if downloading {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.small("업데이트 다운로드 및 확인 중…");
+                    });
+                } else if waiting || !idle {
+                    ui.small("진행 중인 작업이 끝나면 업데이트할 수 있습니다.");
+                } else if let Some(status) = &self.status {
+                    ui.colored_label(egui::Color32::LIGHT_RED, status);
+                }
+                ui_style::dialog_footer(ui, |ui| {
+                    let update = ui
+                        .add_enabled(
+                            idle && self.job.is_none() && !waiting,
+                            ui_style::dialog_action("업데이트", false),
+                        )
+                        .clicked();
+                    let cancel = ui
+                        .add_enabled(!downloading, egui::Button::new("취소"))
+                        .clicked();
+                    (cancel, update)
+                })
+            });
+        let (cancel, update) = dialog.inner;
+        if !downloading && (cancel || dialog.should_close()) {
+            self.startup_prompt = false;
+            self.prepared = None;
+        } else if update {
+            self.start_download(ctx);
+        }
+        true
     }
 
     pub fn show_settings(&mut self, ui: &mut egui::Ui, idle: bool) {
@@ -284,23 +357,15 @@ impl Controller {
             {
                 self.check(ui.ctx(), true);
             }
-            if let Some(release) = &self.offer {
-                if ui
+            if self.offer.is_some()
+                && ui
                     .add_enabled(
                         idle && !downloading && !waiting && !checking,
                         egui::Button::new("업데이트하고 다시 시작").fill(crate::ui_style::SELECTED),
                     )
                     .clicked()
-                {
-                    let release = release.clone();
-                    self.status = None;
-                    match worker(ui.ctx(), move || install::prepare(&release)) {
-                        Ok(result) => self.job = Some(Job::Download(result)),
-                        Err(e) => {
-                            self.status = Some(format!("업데이트를 시작하지 못했습니다. {e}"))
-                        }
-                    }
-                }
+            {
+                self.start_download(ui.ctx());
             }
         });
         if let Some(release) = &self.offer {
@@ -333,6 +398,70 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_offer_opens_a_dismissible_prompt_and_keeps_the_settings_offer() {
+        let ctx = egui::Context::default();
+        crate::ui_style::apply(&ctx);
+        let release = Release {
+            version: [1, 0, 2],
+            size: 8192,
+            digest: [1; 32],
+            download: "/test".into(),
+        };
+        for manual in [false, true] {
+            let (send, result) = mpsc::channel();
+            send.send(Ok(Some(release.clone()))).unwrap();
+            let mut controller = Controller {
+                job: Some(Job::Check { manual, result }),
+                ..Controller::default()
+            };
+            controller.poll();
+            let mut draw = |events: Vec<_>, expected| {
+                let mut frame = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(480.0, 320.0),
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| assert_eq!(controller.show_startup_prompt(ui.ctx(), true), expected),
+                );
+                frame.textures_delta.clear();
+                frame.shapes
+            };
+            draw(vec![], !manual);
+            if !manual {
+                let shapes = draw(vec![], true);
+                let cancel = shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(text) if text.galley.text() == "취소" => {
+                            Some(text.visual_bounding_rect().center())
+                        }
+                        _ => None,
+                    })
+                    .expect("취소 버튼이 표시되어야 함");
+                draw(vec![egui::Event::PointerMoved(cancel)], true);
+                for pressed in [true, false] {
+                    draw(
+                        vec![egui::Event::PointerButton {
+                            pos: cancel,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        }],
+                        true,
+                    );
+                }
+                draw(vec![], false);
+            }
+            assert_eq!(controller.offer, Some(release.clone()));
+            assert!(controller.job.is_none());
+        }
+    }
 
     #[test]
     fn unreachable_connection_is_silent_on_startup_and_reported_on_request() {

@@ -14,12 +14,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ghminx/DiskWeave/releases/download/v1.0.0/DiskWeave-1.0.0-windows-x64.zip"><img src="https://img.shields.io/badge/Download-Windows%20x64-246FA8?style=for-the-badge" alt="Download for Windows x64"></a>
+  <a href="https://github.com/ghminx/DiskWeave/releases/download/v1.0.1/DiskWeave-1.0.1-windows-x64.zip"><img src="https://img.shields.io/badge/Download-Windows%20x64-246FA8?style=for-the-badge" alt="Download for Windows x64"></a>
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick Start</a> · <a href="docs/portable-readme.md">User Guide (Korean)</a> · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v1.0.0">Release Notes</a><br>
-  <sub>Windows 10/11 x64 · Portable ZIP · v1.0.0</sub><br>
+  <a href="#quick-start">Quick Start</a> · <a href="docs/portable-readme.md">User Guide (Korean)</a> · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v1.0.1">Release Notes</a><br>
+  <sub>Windows 10/11 x64 · Portable ZIP · v1.0.1</sub><br>
   <a href="README.md">한국어</a> · <strong>English</strong>
 </p>
 
@@ -54,9 +54,9 @@ DiskWeave can refresh the list as files change in an open folder. Storage totals
 
 Deletion starts after one confirmation. Files go to the Recycle Bin by default, with a separate option to delete them permanently. When measurable, progress is based on the number of items processed.
 
-DiskWeave checks for new stable releases when it opens. You can also check for updates or install and restart from **Settings → About**. The app opens normally when the automatic check cannot connect.
+DiskWeave opens an update prompt when it finds a newer stable release at startup. Choose **Update** to install it and restart the app, or **Cancel** to keep using your current version. You can also check for updates in **Settings → About**. The app opens normally when offline.
 
-The distributed executable is unsigned, so Smart App Control on Windows 11 may block it. [v1.0.0 release notes](https://github.com/ghminx/DiskWeave/releases/tag/v1.0.0)
+The distributed executable is unsigned, so Smart App Control on Windows 11 may block it. [v1.0.1 release notes](https://github.com/ghminx/DiskWeave/releases/tag/v1.0.1)
 
 ## Build from Source
 

@@ -27,3 +27,11 @@ pwsh -NoProfile -File tools/Test-PortableZip.ps1 -Zip <ZIP>
 ```
 
 배포 빌드는 `target/dist/`에 ZIP을 생성함. [사용 안내](portable-readme.md)와 프로젝트·의존성 라이선스가 ZIP에 포함되며, 검증 스크립트는 압축을 풀어 CLI와 ZIP 구성을 확인함.
+
+혼합 배율 창 이동 검증은 서로 다른 Windows 배율의 모니터가 좌우로 인접한 데스크톱에서 수행함. 아래 스크립트는 임시 프로필의 시험용 창을 실제로 드래그하므로 실행 중 마우스 사용 중지 필요. 해상도·배율 조합에 따라 결과가 달라질 수 있음.
+
+```powershell
+pwsh -NoProfile -File tools/Test-MixedDpiDrag.ps1 -Executable <EXE> -Regression
+```
+
+정식 `winit 0.30.13` 소스를 `vendor/winit`에 고정함. Windows 드래그 도중 배율 변경에서 권장 창 영역을 사용하는 변경만 포함함. 기존 Apache 2.0 고지는 유지함. [winit 혼합 배율 드래그 이슈](https://github.com/rust-windowing/winit/issues/4600)

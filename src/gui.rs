@@ -2487,16 +2487,6 @@ impl DiskWeaveApp {
                     {
                         self.open_settings(ui.ctx());
                     }
-                    if let Some(version) = self.updates.available_version() {
-                        if ui
-                            .button(
-                                egui::RichText::new(format!("새 버전 {version}")).color(accent()),
-                            )
-                            .clicked()
-                        {
-                            self.open_information_settings(ui.ctx());
-                        }
-                    }
                 }
                 if !docked_details && ui.button("상세 정보").clicked() {
                     self.details_open = !self.details_open;
@@ -4351,8 +4341,19 @@ impl eframe::App for DiskWeaveApp {
         if let Some(kind) = self.locations_view.file_requested.take() {
             self.begin_file_action(kind, None);
         }
-        self.navigation_shortcuts(ui.ctx());
-        let file_keys_enabled = self.settings_draft.is_none()
+        let showing_update = self.archive_record.is_none()
+            && self.settings_draft.is_none()
+            && self.root_replacement.is_none()
+            && !self.file_blocked()
+            && !egui::Popup::is_any_open(ui.ctx())
+            && self
+                .updates
+                .show_startup_prompt(ui.ctx(), self.update_idle());
+        if !showing_update {
+            self.navigation_shortcuts(ui.ctx());
+        }
+        let file_keys_enabled = !showing_update
+            && self.settings_draft.is_none()
             && !self.inline_search.visible
             && !self.file_blocked()
             && !ui.ctx().egui_wants_keyboard_input()

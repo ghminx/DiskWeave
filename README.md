@@ -14,12 +14,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ghminx/DiskWeave/releases/download/v1.0.0/DiskWeave-1.0.0-windows-x64.zip"><img src="https://img.shields.io/badge/Download-Windows%20x64-246FA8?style=for-the-badge" alt="Download for Windows x64"></a>
+  <a href="https://github.com/ghminx/DiskWeave/releases/download/v1.0.1/DiskWeave-1.0.1-windows-x64.zip"><img src="https://img.shields.io/badge/Download-Windows%20x64-246FA8?style=for-the-badge" alt="Download for Windows x64"></a>
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick Start</a> · <a href="docs/portable-readme.md">사용자 안내</a> · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v1.0.0">Release Notes</a><br>
-  <sub>Windows 10/11 x64 · Portable ZIP · v1.0.0</sub><br>
+  <a href="#quick-start">Quick Start</a> · <a href="docs/portable-readme.md">사용자 안내</a> · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v1.0.1">Release Notes</a><br>
+  <sub>Windows 10/11 x64 · Portable ZIP · v1.0.1</sub><br>
   <strong>한국어</strong> · <a href="README.en.md">English</a>
 </p>
 
@@ -54,9 +54,9 @@
 
 삭제는 확인창에서 한 번 확인하면 시작됩니다. 기본은 휴지통 이동이며, **영구 삭제**를 직접 선택할 수 있습니다. 진행률을 계산할 수 있는 작업은 처리한 항목을 기준으로 표시합니다.
 
-새 정식 버전이 나오면 앱을 열 때 알려드립니다. **설정 → 정보**에서 직접 확인하거나 **업데이트하고 다시 시작**을 누를 수 있습니다. 자동 확인에 실패해도 앱은 그대로 열립니다.
+새 정식 버전이 나오면 앱을 열 때 업데이트 팝업이 뜹니다. **업데이트**를 누르면 설치 후 앱이 다시 시작되고, **취소**를 누르면 현재 버전을 계속 쓸 수 있습니다. **설정 → 정보**에서도 직접 확인할 수 있습니다. 인터넷에 연결되지 않아도 앱은 그대로 열립니다.
 
-배포용 실행 파일은 코드 서명이 없어 Windows 11의 Smart App Control 설정에 따라 실행이 차단될 수 있습니다. [v1.0.0 릴리스 노트](https://github.com/ghminx/DiskWeave/releases/tag/v1.0.0)
+배포용 실행 파일은 코드 서명이 없어 Windows 11의 Smart App Control 설정에 따라 실행이 차단될 수 있습니다. [v1.0.1 릴리스 노트](https://github.com/ghminx/DiskWeave/releases/tag/v1.0.1)
 
 ## Build from Source
 
