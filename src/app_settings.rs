@@ -120,6 +120,7 @@ pub struct UiSettings {
     pub workers: u8,
     pub folder_auto_refresh: bool,
     pub request_admin_on_startup: bool,
+    pub check_updates_on_startup: bool,
 }
 impl Default for UiSettings {
     fn default() -> Self {
@@ -133,6 +134,7 @@ impl Default for UiSettings {
             workers: 0,
             folder_auto_refresh: true,
             request_admin_on_startup: false,
+            check_updates_on_startup: true,
         }
     }
 }

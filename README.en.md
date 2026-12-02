@@ -10,16 +10,16 @@
   <a href="https://github.com/emilk/egui"><img src="https://img.shields.io/badge/UI-egui-51418A?style=flat-square" alt="UI built with egui"></a>
   <a href="https://learn.microsoft.com/en-us/windows/win32/"><img src="https://img.shields.io/badge/Platform-Win32-245780?style=flat-square" alt="Native Win32 integration"></a>
   <a href="https://github.com/BLAKE3-team/BLAKE3"><img src="https://img.shields.io/badge/Duplicate%20hash-BLAKE3-23665D?style=flat-square" alt="BLAKE3 for duplicate detection"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-405366?style=flat-square" alt="Apache 2.0 license"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-405366?style=flat-square" alt="MIT license"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/ghminx/DiskWeave/releases/download/v0.1.16/DiskWeave-0.1.16-windows-x64-preview.zip"><img src="https://img.shields.io/badge/Download-Windows%20x64-246FA8?style=for-the-badge" alt="Download for Windows x64"></a>
+  <a href="https://github.com/ghminx/DiskWeave/releases/download/v1.0.0/DiskWeave-1.0.0-windows-x64.zip"><img src="https://img.shields.io/badge/Download-Windows%20x64-246FA8?style=for-the-badge" alt="Download for Windows x64"></a>
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick Start</a> · <a href="docs/portable-readme.md">User Guide (Korean)</a> · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v0.1.16">Release Notes</a><br>
-  <sub>Windows 10/11 x64 · Portable ZIP · v0.1.16 Preview</sub><br>
+  <a href="#quick-start">Quick Start</a> · <a href="docs/portable-readme.md">User Guide (Korean)</a> · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v1.0.0">Release Notes</a><br>
+  <sub>Windows 10/11 x64 · Portable ZIP · v1.0.0</sub><br>
   <a href="README.md">한국어</a> · <strong>English</strong>
 </p>
 
@@ -27,7 +27,7 @@
 
 ## Quick Start
 
-1. Download the Windows ZIP, extract it, and open `DiskWeave.exe`. This preview uses a Korean interface.
+1. Download the Windows ZIP, extract it, and open `DiskWeave.exe`. The interface is in Korean.
 2. Pick a drive or folder and select **스캔 시작** (Start scan). Use the search box above the results to find files by name or path within your chosen scope.
 3. To search somewhere you haven't scanned, choose **다른 폴더 지정** (Choose a folder) or **내 PC 전체** (This PC). Right-click a match and choose **용량 분석으로 이동** (Go to disk analysis) to inspect its location.
 
@@ -50,11 +50,13 @@ DiskWeave can refresh the list as files change in an open folder. Storage totals
 
 *A sample scan in DiskWeave v0.1.15. The treemap shows `Footage` using 105 MiB out of 240 MiB.*
 
-## Preview Notes
+## Release Notes
 
 Deletion starts after one confirmation. Files go to the Recycle Bin by default, with a separate option to delete them permanently. When measurable, progress is based on the number of items processed.
 
-This preview was tested on the development PC. The distributed executable is unsigned, so Smart App Control on Windows 11 may block it. [v0.1.16 release notes](https://github.com/ghminx/DiskWeave/releases/tag/v0.1.16)
+DiskWeave checks for new stable releases when it opens. You can also check for updates or install and restart from **Settings → About**. The app opens normally when the automatic check cannot connect.
+
+The distributed executable is unsigned, so Smart App Control on Windows 11 may block it. [v1.0.0 release notes](https://github.com/ghminx/DiskWeave/releases/tag/v1.0.0)
 
 ## Build from Source
 
@@ -70,4 +72,4 @@ pwsh -NoProfile -File tools/Build-Portable.ps1
 
 ## License
 
-DiskWeave is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for project attribution. The portable ZIP includes license notices for bundled dependencies and the Pretendard font.
+DiskWeave is licensed under the [MIT License](LICENSE). See [NOTICE](NOTICE) for project attribution. The portable ZIP includes license notices for bundled dependencies and the Pretendard font.

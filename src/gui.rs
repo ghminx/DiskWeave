@@ -67,6 +67,8 @@ pub struct DiskWeaveApp {
     history: crate::navigation::History,
     folder_refresh_disabled: bool,
     request_admin_on_startup: bool,
+    skip_startup_update_check: bool,
+    updates: crate::update::Controller,
     visible_watches: crate::visible_watch::VisibleWatches,
     live_rows: folder_updates::LiveRows,
     parked_live_rows: folder_updates::LiveRows,
@@ -114,7 +116,10 @@ pub struct DiskWeaveApp {
     detail_context: Option<(u64, Option<u64>, bool, usize, SearchInput, bool)>,
 }
 
-pub fn run(relaunched: bool) -> eframe::Result {
+pub fn run(
+    relaunched: bool,
+    update_result: Option<std::io::Result<crate::update::InstallResult>>,
+) -> eframe::Result {
     let settings_path = crate::quick_settings::path();
     let settings = settings_path
         .as_ref()
@@ -163,6 +168,17 @@ pub fn run(relaunched: bool) -> eframe::Result {
                 Err(e) => {
                     app.settings_error = Some(format!("화면 설정을 불러오지 못했습니다: {e}"))
                 }
+            }
+            if let Some(result) = update_result {
+                let result = result
+                    .and_then(crate::update::InstallResult::acknowledge)
+                    .unwrap_or_else(|error| {
+                        format!("업데이트 결과를 확인하지 못했습니다. {error}")
+                    });
+                app.updates.record_startup_result(result);
+                app.open_information_settings(&creation.egui_ctx);
+            } else if !app.skip_startup_update_check {
+                app.updates.check(&creation.egui_ctx, false);
             }
             Ok(Box::new(app))
         }),
@@ -1074,6 +1090,7 @@ impl DiskWeaveApp {
     fn apply_ui_settings(&mut self, settings: crate::app_settings::UiSettings) {
         self.folder_refresh_disabled = !settings.folder_auto_refresh;
         self.request_admin_on_startup = settings.request_admin_on_startup;
+        self.skip_startup_update_check = !settings.check_updates_on_startup;
         self.search.widths.restore(settings.columns);
         self.search.input.sort = settings.sort;
         self.search.input.descending = settings.descending;
@@ -1119,6 +1136,7 @@ impl DiskWeaveApp {
             },
             folder_auto_refresh: !self.folder_refresh_disabled,
             request_admin_on_startup: self.request_admin_on_startup,
+            check_updates_on_startup: !self.skip_startup_update_check,
         }
     }
     fn save_ui_settings(&mut self) {
@@ -1319,8 +1337,12 @@ impl DiskWeaveApp {
                 }
                 crate::quick_native::Event::Applied { error, .. } => {
                     self.desktop_settings_error = error;
-                    if self.settings_draft.is_some() && self.desktop_settings_error.is_none() {
-                        self.settings_draft = Some(settings::Draft::new(self.desktop.applied));
+                    if let Some(draft) = self
+                        .settings_draft
+                        .as_mut()
+                        .filter(|_| self.desktop_settings_error.is_none())
+                    {
+                        draft.sync_applied(self.desktop.applied);
                     }
                     if self.desktop.life.hidden
                         && (!self.desktop.applied.stay || !self.desktop.tray_ready)
@@ -1417,7 +1439,7 @@ impl DiskWeaveApp {
                     self.show_main(ctx);
                     self.quick.hide();
                 }
-                Action::Settings => self.open_settings(ctx),
+                Action::Settings => self.open_search_settings(ctx),
                 Action::Analyze(target) => self.open_quick_analysis(ctx, surface, target)?,
                 Action::AnalyzePath(hit) => self.analyze_quick_path(ctx, surface, hit)?,
                 Action::ScanFolder(hit) => self.scan_quick_folder(ctx, surface, hit)?,
@@ -1669,6 +1691,20 @@ impl DiskWeaveApp {
             self.file_close_requested = false;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+    }
+
+    fn update_idle(&self) -> bool {
+        !self.file_close_requested
+            && !self.desktop.busy
+            && self.root_replacement.is_none()
+            && !self.file_ui.blocked(&self.file_job)
+            && !self.scan.is_running()
+            && !self.tracking.running()
+            && !self.file_refresh.busy()
+            && !self.duplicates.running()
+            && !self.results.busy()
+            && !self.inline_search.live.running()
+            && !self.quick.live.running()
     }
     fn selection_target(&self) -> Option<Target> {
         if let Some(item) = self.live_selected_item() {
@@ -2450,6 +2486,16 @@ impl DiskWeaveApp {
                         .clicked()
                     {
                         self.open_settings(ui.ctx());
+                    }
+                    if let Some(version) = self.updates.available_version() {
+                        if ui
+                            .button(
+                                egui::RichText::new(format!("새 버전 {version}")).color(accent()),
+                            )
+                            .clicked()
+                        {
+                            self.open_information_settings(ui.ctx());
+                        }
                     }
                 }
                 if !docked_details && ui.button("상세 정보").clicked() {
@@ -3876,6 +3922,12 @@ impl eframe::App for DiskWeaveApp {
     }
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.archive_record.is_none() {
+            self.updates.poll();
+            let idle = self.update_idle() && !ctx.input(|i| i.viewport().close_requested());
+            if self.updates.start_if_ready(idle) {
+                self.desktop.life.exit = true;
+                self.file_close_requested = true;
+            }
             self.quick_logic(ctx);
             self.tick_background(ctx);
         }
@@ -5195,25 +5247,35 @@ mod session_tests {
             assert!(visible_text(&frame, "빠른 검색 · 별도 창").is_none());
             click_at(&mut draw, button);
             let frame = draw(Vec::new());
+            let search = visible_text(&frame, "검색").unwrap();
+            assert!(visible_text(&frame, "시작할 때 관리자 권한 요청").is_some());
+            assert!(visible_text(&frame, "검색 단축키").is_none());
             let name = visible_text(&frame, "스캔 동시 작업").unwrap();
             let value = visible_text(&frame, "자동").unwrap();
+            let map = visible_text(&frame, "공간 지도 표시").unwrap();
+            let close = visible_text(&frame, "닫기").unwrap();
+            assert!(search.right() < name.left() && name.right() < value.left());
+            assert!((0.0..=50.0).contains(&(close.top() - map.bottom())));
+            click_at(&mut draw, search.center());
+            let frame = draw(Vec::new());
             let shortcut = visible_text(&frame, "검색 단축키").unwrap();
             let change = visible_text(&frame, "변경").unwrap();
-            assert!(name.right() < value.left() && shortcut.right() < change.left());
+            assert!(shortcut.right() < change.left());
             assert!((name.left() - shortcut.left()).abs() <= 2.0);
-            assert!(visible_text(&frame, "닫기").is_some());
+            let close = visible_text(&frame, "닫기").unwrap();
             let stay = visible_text(&frame, "창을 닫아도 백그라운드에서 실행").unwrap();
             let apply = visible_text(&frame, "검색 설정 적용").unwrap();
-            let help = visible_text(&frame, "도움말").unwrap();
             assert!(
                 (0.0..=48.0).contains(&(apply.top() - stay.bottom())),
                 "토글과 적용 버튼 사이 여백: {stay:?} {apply:?}"
             );
-            assert!(
-                (0.0..=48.0).contains(&(help.top() - apply.bottom())),
-                "적용 버튼과 도움말 사이 여백: {apply:?} {help:?}"
-            );
-            assert!(visible_text(&frame, "자동은 최대 8개 작업을 사용합니다.").is_none());
+            assert!(close.right() < apply.left());
+            assert!((close.center().y - apply.center().y).abs() <= 2.0);
+            let info = visible_text(&frame, "정보").unwrap();
+            click_at(&mut draw, info.center());
+            let info_frame = draw(Vec::new());
+            assert!(visible_text(&info_frame, "도움말").is_some());
+            assert!(visible_text(&info_frame, "Developed by ghmin").is_some());
         }
     }
 
@@ -5252,26 +5314,12 @@ mod session_tests {
         let settings = settings_icon_center(&draw(Vec::new()));
         click_at(&mut draw, settings);
         let frame = draw(Vec::new());
-        for label in [
-            "스캔 및 갱신",
-            "검색 및 단축키",
-            "다른 앱에서도 검색 열기",
-            "창을 닫아도 백그라운드에서 실행",
-        ] {
-            assert!(visible_text(&frame, label).is_some(), "{label}");
-        }
-        assert!(visible_text(&frame, "일반·표시").is_none());
-        let parallelism =
-            visible_text(&frame, "스캔 동시 작업").expect("드롭다운 왼쪽의 설정 이름");
-        let automatic = visible_text(&frame, "자동").expect("드롭다운의 현재 값");
-        let shortcut = visible_text(&frame, "검색 단축키").unwrap();
-        let change = visible_text(&frame, "변경").unwrap();
-        assert!(parallelism.right() < automatic.left());
-        assert!(shortcut.right() + 40.0 < change.left());
         let toggle = visible_text(&frame, "보고 있는 폴더 자동 갱신").unwrap();
         click_at(&mut draw, toggle.center());
         let elevation = visible_text(&draw(Vec::new()), "시작할 때 관리자 권한 요청").unwrap();
         click_at(&mut draw, elevation.center());
+        let map = visible_text(&draw(Vec::new()), "공간 지도 표시").unwrap();
+        click_at(&mut draw, map.center());
         let close = visible_text(&draw(Vec::new()), "닫기").expect("설정 닫기");
         click_at(&mut draw, close.center());
         assert!(app.settings_draft.is_none());
@@ -5286,6 +5334,7 @@ mod session_tests {
         restored.apply_ui_settings(crate::app_settings::load(&path).unwrap().ui);
         assert!(restored.folder_refresh_disabled);
         assert!(restored.request_admin_on_startup);
+        assert!(restored.map_collapsed);
         app.open_settings(&ctx);
         let mut draw = |events| frame_for(&mut app, events);
         draw(Vec::new());
@@ -5309,7 +5358,10 @@ mod session_tests {
             SearchSurface::Quick,
             crate::quick_ui::Action::Settings,
         );
-        assert!(app.settings_draft.is_some());
+        assert_eq!(
+            app.settings_draft.as_ref().unwrap().section,
+            settings::Section::Search
+        );
         assert!(!app.quick.visible);
     }
 

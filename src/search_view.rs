@@ -139,6 +139,13 @@ impl SearchView {
     pub fn preferred_map_collapsed(&self, current: bool) -> bool {
         self.presentation.map_or(current, |(map, _, _)| map)
     }
+    pub fn set_map_preference(&mut self, current: &mut bool, collapsed: bool) {
+        if let Some((preference, _, _)) = &mut self.presentation {
+            *preference = collapsed;
+        } else {
+            *current = collapsed;
+        }
+    }
     pub fn restore(
         &mut self,
         scan: &Arc<ScanResult>,
@@ -917,9 +924,12 @@ mod tests {
         assert!(view.sync_presentation(&mut map));
         assert!(!map);
         assert!(view.show_path && !view.show_source);
-        map = true;
         view.input.kind = EntryKind::Files;
         view.sync_presentation(&mut map);
+        assert!(map);
+        assert!(!view.preferred_map_collapsed(map));
+        view.set_map_preference(&mut map, true);
+        assert!(view.preferred_map_collapsed(map));
         view.clear_conditions();
         view.sync_presentation(&mut map);
         assert!(map);

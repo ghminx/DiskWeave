@@ -29,14 +29,14 @@ const scenes = [
   ["start", "첫 시작 화면", "disk", "앱을 처음 열면 스캔 대상만 설정할 수 있습니다.", "폴더를 선택하거나 경로를 입력한 뒤 스캔을 시작해 보세요."],
   ["explorer", "폴더·파일 탐색", "folder", "폴더 트리에서 위치를 바꾸고 파일 목록과 공간 지도를 함께 살펴봅니다.", "폴더를 더블클릭하거나 공간 지도에서 타일을 선택해 보세요."],
   ["scan", "스캔 시작과 진행", "scan", "상단 막대와 파일·폴더 수로 진행 상황을 확인합니다.", "스캔은 상단 버튼으로 취소할 수 있습니다."],
-  ["search", "파일 검색", "search", "현재 폴더와 다른 위치를 오가며 파일과 폴더를 찾습니다.", "검색어를 바꾸거나 검색 범위를 내 PC 전체로 바꿔 보세요."],
+  ["search", "파일 검색", "search", "파일 목록 위 검색창에서 검색 범위를 선택합니다.", "Ctrl+F로 검색창에 이동합니다. 다른 폴더나 내 PC 전체는 검색을 눌러 시작합니다."],
   ["analytics", "용량 분석·중복 검사", "chart", "같은 분석 결과를 대용량 파일, 확장자, 중복 그룹 관점으로 살펴봅니다.", "대용량 파일, 확장자, 중복 파일 탭을 전환해 보세요."],
   ["menu", "선택 항목과 작업 메뉴", "menu", "열기·복사·원본 변경을 작업 메뉴에서 선택합니다.", "목록 행을 우클릭하거나 ‘선택 항목 작업’을 눌러 보세요."],
   ["transfer", "파일 복사·이동", "copy", "원본과 대상 폴더를 확인하고, 실행 전에 작업 내용을 검토합니다.", "복사와 이동을 바꿔 보고, 대상 폴더를 선택한 뒤 확인해 보세요."],
   ["rename", "이름 변경", "rename", "파일명만 입력하면 기존 확장자를 유지합니다.", "‘회의 메모’, ‘검토 메모.pdf’, ‘보고서.pdf’를 입력해 각각 확인해 보세요."],
   ["recycle", "휴지통으로 이동", "trash", "대상 파일을 확인한 뒤 실행하며, 시연 목록에 결과가 반영됩니다.", "대상을 확인하고 ‘휴지통으로 이동’을 눌러 보세요."],
   ["results", "결과 저장·비교", "save", "스냅샷을 저장·비교하거나 파일 목록을 CSV로 내보냅니다.", "결과 메뉴에서 스냅샷 비교 또는 CSV 내보내기를 눌러 보세요."],
-  ["settings", "설정", "settings", "자동 갱신, 스캔 동시 작업, 빠른 검색 단축키의 설정 위치를 확인합니다.", "항목을 바꾸고 적용하거나 닫아서 변경을 취소해 보세요."],
+  ["settings", "설정", "settings", "왼쪽 메뉴에서 자동 갱신, 스캔, 검색, 화면 표시를 설정합니다.", "검색 메뉴에서 다른 앱에서도 검색 열기를 켜고 적용한 뒤, 닫고 Ctrl+Alt+Space를 눌러 보세요."],
 ];
 
 const icons = {
@@ -73,12 +73,14 @@ const summary = (root) => {
   const rows = data.filter((row) => inTree(row.parent, root));
   return { size: rows.reduce((bytes, row) => bytes + (row.folder ? 0 : row.size), 0), files: rows.filter((row) => !row.folder).length, dirs: rows.filter((row) => row.folder).length };
 };
-const preferences = { refresh: true, workers: "자동", global: false, shortcut: "Ctrl + Alt + Space", background: false, map: true };
-let data, state, draft, timer, toastTimer, pending, snapshots;
+const preferences = { refresh: true, admin: false, workers: "자동", global: false, shortcut: "Ctrl+Alt+Space", background: false, map: true };
+const searchScopes = [["folder", "현재 폴더 안에서"], ["root", "현재 스캔 위치 전체"], ["all", "스캔한 위치 모두"], ["elsewhere", "다른 폴더 지정"], ["pc", "내 PC 전체"]];
+let data, state, draft, quick, timer, searchTimer, toastTimer, pending, snapshots;
 
 function initialize() {
   data = sample.map((row) => ({ ...row }));
-  state = { folder: home, root: home, scanPath: home, selected: "", tab: "files", query: "", scope: "folder", searchFolder: path("D:", "Downloads"), history: [home], index: 0, largeFirst: true, folders: [home], split: "", settings: { ...preferences }, map: true, duplicate: false, scanned: true, elapsed: "7.18초", drive: "D:" };
+  clearInterval(searchTimer);
+  state = { folder: home, root: home, scanPath: home, selected: "", tab: "files", query: "", scope: "folder", searchFolder: "", searchKind: "all", searchMode: "name", directSearch: null, previousSearch: null, history: [home], index: 0, largeFirst: true, folders: [home], split: "", settings: { ...preferences }, map: true, duplicate: false, scanned: true, elapsed: "7.18초", drive: "D:" };
   snapshots = [
     snapshot("2026-11-23 · Workspace", home, data.filter((row) => row.name !== "보고서.pdf")),
     snapshot("2026-11-29 · Workspace", home, data),
@@ -103,6 +105,7 @@ function selectDemoFile() {
   return file;
 }
 function navigate(position, remember = true) {
+  if (state.previousSearch) closeDirectSearch();
   if (position !== state.folder && remember) {
     state.history.splice(state.index + 1);
     state.history.push(position);
@@ -112,6 +115,7 @@ function navigate(position, remember = true) {
   state.selected = "";
   state.query = "";
   state.tab = "files";
+  resetDirectSearch();
 }
 
 function status(message) {
@@ -125,6 +129,7 @@ function closeDialog() {
   clearInterval(timer);
   $("#dialog").close();
   pending = null;
+  quick = null;
 }
 function showDialog(title, mark, body, footer, options = {}) {
   const dialog = $("#dialog");
@@ -135,32 +140,55 @@ function showDialog(title, mark, body, footer, options = {}) {
 const input = (id, value, label, placeholder = "") => '<input id="' + id + '" value="' + escape(value) + '" aria-label="' + label + '" placeholder="' + placeholder + '">';
 const card = (title, subtitle) => '<div class="path-card"><strong>' + escape(title) + '</strong>' + (subtitle ? '<small>' + escape(subtitle) + '</small>' : '') + '</div>';
 
-function filteredRows() {
-  const query = state.query.trim().toLowerCase();
-  const rows = data.filter((row) => {
-    if (!query) return row.parent === state.folder;
-    const inScope = state.scope === "pc" ||
-      (state.scope === "folder" ? inTree(row.parent, state.folder) :
-        state.scope === "elsewhere" ? inTree(row.parent, state.searchFolder) :
-        inTree(row.parent, state.root) || (state.scope === "all" && inTree(row.parent, path("E:", "Backups"))));
-    return inScope && (query.includes(slash) ? key(row) : row.name).toLowerCase().includes(query);
+const usesDirectSearch = () => ["elsewhere", "pc"].includes(state.scope);
+const hasSearchResultsTab = () => !usesDirectSearch() && Boolean(state.query.trim());
+
+function resetDirectSearch() {
+  clearInterval(searchTimer);
+  state.directSearch = null;
+}
+
+function matchingRows(text, scope, kind = "all", mode = "name", folder = state.searchFolder) {
+  const query = text.trim().toLowerCase();
+  if (!query) return [];
+  const target = folder.toLowerCase();
+  return data.filter((row) => {
+    const inScope = scope === "pc" ||
+      (scope === "folder" ? inTree(row.parent, state.folder) :
+        scope === "elsewhere" ? inTree(row.parent.toLowerCase(), target) :
+        inTree(row.parent, state.root) || (scope === "all" && inTree(row.parent, path("E:", "Backups"))));
+    const kindMatches = kind === "all" || (kind === "folders" ? Boolean(row.folder) : !row.folder);
+    return inScope && kindMatches && (mode === "path" ? key(row) : row.name).toLowerCase().includes(query);
   });
+}
+
+function filteredRows() {
+  if (usesDirectSearch()) return state.directSearch?.rows || [];
+  const rows = hasSearchResultsTab() ? matchingRows(state.query, state.scope, "all", state.query.includes(slash) ? "path" : "name") : folderRows();
   return rows.sort((a, b) => (state.largeFirst ? b.size - a.size : a.size - b.size));
 }
-function rowsMarkup(rows) {
-  if (!rows.length) return '<p class="empty">' + (state.query ? "검색 결과가 없습니다." : "이 폴더에 표시할 항목이 없습니다.") + '</p>';
+const folderRows = () => data.filter((row) => row.parent === state.folder);
+function rowsMarkup(rows, matches = false) {
+  if (!rows.length) return '<p class="empty">' + (matches ? "검색 결과가 없습니다." : "이 폴더에 표시할 항목이 없습니다.") + '</p>';
   const total = Math.max(1, rows.reduce((sum, row) => sum + row.size, 0));
   return '<div class="list-scroll"><table><thead><tr><th>이름</th><th class="numeric">' +
     button("크기 " + (state.largeFirst ? "↓" : "↑"), "sort", "column-sort") +
-    '</th><th class="numeric">비중</th><th>수정 날짜</th><th>' + (state.query ? '폴더 경로' : '파일 수') +
+    '</th><th class="numeric">비중</th><th>수정 날짜</th><th>' + (matches ? '전체 경로' : '파일 수') +
     '</th></tr></thead><tbody>' + rows.map((row) =>
       '<tr tabindex="0" aria-label="' + escape(row.name) + '" data-row="' + escape(key(row)) + '" class="' + (key(row) === state.selected ? "selected" : "") +
       '"><td><span class="file-name">' + icon(row.folder ? "folder" : "file") + '<span class="file-label">' + escape(row.name) +
       '</span></span></td><td class="numeric">' + size(row.size) + '</td><td class="numeric"><span class="ratio" title="' +
       (row.size / total * 100).toFixed(0) + '%"><i style="width:' + row.size / total * 100 + '%"></i></span></td><td>' +
-      row.date + '</td><td>' + (state.query ? escape(row.parent) : row.folder ? number(row.files) : "—") + '</td></tr>').join("") + '</tbody></table></div>';
+      row.date + '</td><td>' + (matches ? escape(key(row)) : row.folder ? number(row.files) : "—") + '</td></tr>').join("") + '</tbody></table></div>';
 }
 function analyticsMarkup() {
+  if (usesDirectSearch()) {
+    const rows = filteredRows();
+    if (!rows.length) return state.directSearch?.phase === "done" ? rowsMarkup(rows, true) : "";
+    return '<div class="list-scroll"><table><thead><tr><th>이름</th><th>종류</th><th>전체 경로</th></tr></thead><tbody>' + rows.map((row) =>
+      '<tr tabindex="0" aria-label="' + escape(row.name) + '" data-row="' + escape(key(row)) + '"' + (state.selected === key(row) ? ' class="selected"' : '') + '><td><span class="file-name">' +
+      icon(row.folder ? "folder" : "file") + '<span class="file-label">' + escape(row.name) + '</span></span></td><td>' + (row.folder ? '폴더' : '파일') + '</td><td>' + escape(key(row)) + '</td></tr>').join("") + '</tbody></table></div>';
+  }
   if (state.tab === "largest") {
     const top = data.filter((row) => !row.folder && inTree(row.parent, state.root))
       .sort((a, b) => b.size - a.size).slice(0, 6);
@@ -172,7 +200,7 @@ function analyticsMarkup() {
   if (state.tab === "duplicates") return '<div class="analytics">' + (state.duplicate ?
     '<details open class="group"><summary>동일 내용 2개 · 12.4 MiB</summary><p class="notice">보고서.pdf · 보고서-사본.pdf</p>' + button("분석에서 보기", "duplicate-open") + '</details>' :
     '<p class="notice">현재 분석 위치에서 파일 크기와 내용을 비교합니다.</p>' + button("중복 검사 시작", "duplicate-start", "primary")) + '</div>';
-  return rowsMarkup(filteredRows());
+  return state.tab === "matches" ? rowsMarkup(filteredRows(), true) : rowsMarkup(folderRows().sort((a, b) => state.largeFirst ? b.size - a.size : a.size - b.size));
 }
 function detailMarkup() {
   const row = item();
@@ -192,13 +220,106 @@ function splitMarkup() {
     '</div>' + (right.length ? '<ul>' + right.map((row) => '<li>' + icon(row.folder ? "folder" : "file") + '<span>' + escape(row.name) + '</span></li>').join("") +
     '</ul>' : '<p class="empty">비어 있는 폴더</p>') + '</aside>';
 }
+
+function analysisTabs() {
+  const tabs = [["files", "폴더·파일"], ["matches", "검색 결과"], ["largest", "대용량 파일"], ["extensions", "확장자"], ["duplicates", "중복 파일"]];
+  return tabs.filter(([tab]) => tab !== "matches" || hasSearchResultsTab()).map(([tab, label]) =>
+    button(label, "tab", !usesDirectSearch() && state.tab === tab ? "active" : "", 'data-tab="' + tab + '" aria-pressed="' + (!usesDirectSearch() && state.tab === tab) + '"')).join("");
+}
+
+function searchControls() {
+  const direct = usesDirectSearch();
+  return '<div class="searchbar"><label class="search-field">' + icon("search") + input("file-search", state.query, "파일·폴더 검색", direct ? "파일·폴더 검색" : "파일·폴더 이름 검색") + '</label>' +
+    '<select id="scope" aria-label="검색 범위">' + searchScopes.map(([scope, label]) => option(scope, label, state.scope)).join("") + '</select></div>' +
+    (state.scope === "elsewhere" ? '<div class="scope-path">' + input("search-folder", state.searchFolder, "검색할 폴더", "검색할 폴더 경로") + button("폴더 선택", "search-pick") + '</div>' : "") +
+    (direct ? '<div class="search-options">' + [["all", "모두"], ["files", "파일"], ["folders", "폴더"]].map(([kind, label]) =>
+      button(label, "search-kind", kind === state.searchKind ? "active" : "", 'data-kind="' + kind + '" aria-pressed="' + (kind === state.searchKind) + '"')).join("") +
+      '<select id="search-mode" aria-label="검색 기준">' + option("name", "이름", state.searchMode) + option("path", "전체 경로", state.searchMode) + '</select></div>' +
+      '<div class="search-options">' + button("검색", "search-start", "primary", 'id="direct-submit"') + button("검색 닫기", "search-close") + '</div>' : "") +
+    '<div class="search-feedback"><span id="search-message" role="status"></span><span id="search-time"></span>' +
+    button("중지", "search-stop", "", 'id="search-stop" hidden') + '</div>';
+}
+
+function refreshSearchStatus() {
+  const label = $("#search-message");
+  if (!label) return;
+  const text = state.query.trim();
+  const search = state.directSearch;
+  let message = "";
+  if (usesDirectSearch()) {
+    message = directSearchMessage(search, state.scope);
+    $("#direct-submit").disabled = !text || search?.phase === "running";
+  } else if (hasSearchResultsTab()) {
+    message = "검색 완료 · " + filteredRows().length + "건";
+  } else if (state.settings.refresh) {
+    message = "목록 자동 갱신";
+  }
+  if (label.textContent !== message) label.textContent = message;
+  label.classList.toggle("live", message === "목록 자동 갱신");
+  $("#search-time").textContent = search?.elapsed ? "경과 " + (search.elapsed / 1000).toFixed(1) + "초" : "";
+  $("#search-stop").hidden = search?.phase !== "running";
+  label.parentElement.hidden = !message;
+}
+
+function directSearchMessage(search, scope) {
+  const count = search?.rows?.length || 0;
+  if (search?.error) return search.error;
+  if (search?.phase === "running") return "검색 중 · " + count + "건 발견";
+  if (search?.phase === "stopped") return "검색 중지됨 · " + count + "건";
+  if (search?.phase === "done") return "검색 완료 · " + count + "건";
+  return scope === "pc" ? "검색 시 로컬 고정 드라이브 탐색" : "검색을 누르면 폴더 탐색 시작";
+}
+
+function refreshSearch() {
+  $(".panel-tabs").innerHTML = analysisTabs();
+  refreshRows();
+  refreshSearchStatus();
+}
+
+function startSearch() {
+  if (!usesDirectSearch() || !state.query.trim() || state.directSearch?.phase === "running") return;
+  if (state.scope === "elsewhere" && !/^[a-z]:\\/i.test(state.searchFolder)) {
+    state.directSearch = { error: "검색할 폴더를 지정하세요.", rows: [] };
+    refreshSearchStatus();
+    $("#search-folder").focus();
+    return;
+  }
+  state.selected = "";
+  state.directSearch = { phase: "running", rows: [], elapsed: 0 };
+  const matches = matchingRows(state.query, state.scope, state.searchKind, state.searchMode);
+  searchTimer = runDemoSearch(matches, state.directSearch, () => { refreshRows(); refreshSearchStatus(); });
+  refreshSearch();
+}
+
+function runDemoSearch(matches, search, update) {
+  const started = performance.now();
+  matches.sort((a, b) => a.name.localeCompare(b.name, "ko"));
+  const interval = setInterval(() => {
+    search.elapsed = performance.now() - started;
+    search.rows = matches.slice(0, Math.floor(matches.length * Math.min(1, search.elapsed / 720)));
+    if (search.elapsed >= 720) {
+      search.phase = "done";
+      clearInterval(interval);
+    }
+    update();
+  }, 120);
+  return interval;
+}
+
+function closeDirectSearch() {
+  resetDirectSearch();
+  Object.assign(state, state.previousSearch);
+  state.previousSearch = null;
+  state.selected = "";
+}
+
 function renderApp() {
   const logo = '<img src="../assets/brand/diskweave-icon.png" alt=""><span>Disk<span class="brand-blue">Weave</span></span>';
   const totals = summary(state.root);
   const rootFolders = data.filter((row) => row.folder && row.parent === state.root);
   const stats = [["disk", "분석 완료", size(totals.size)], ["file", "파일", number(totals.files) + "개"], ["folder", "폴더", number(totals.dirs) + "개"], ["clock", "소요 시간", state.elapsed]];
   $("#app").innerHTML = '<div class="app-title"><div class="app-brand">' + logo + '</div><div class="toolbar">' +
-    button(icon("search") + "빠른 검색", "quick") + button(icon("settings") + "설정", "settings") + '</div></div>' +
+    button(icon("settings"), "settings", "", 'aria-label="설정" title="설정"') + '</div></div>' +
     '<div class="scanbar"><label for="scan-path">스캔 대상</label><div class="drive-holder">' + button(state.drive + " ⌄", "drive") +
     '</div>' + input("scan-path", state.scanPath, "스캔 대상") + button("폴더 선택", "pick") + button("스캔 시작", "scan-confirm", "primary") + '</div>' +
     '<div class="stats">' + stats.map(([mark, label, value]) => '<div class="stat"><div class="stat-icon">' + icon(mark) + '</div><div><span>' + label + '</span><strong>' + value + '</strong></div></div>').join("") + '</div>' +
@@ -211,12 +332,7 @@ function renderApp() {
     button("→", "forward", "", 'aria-label="앞으로"' + (state.index >= state.history.length - 1 ? " disabled" : "")) +
     button("↑", "up", "", 'aria-label="상위 폴더"' + (state.folder === state.root ? " disabled" : "")) +
     '<span class="path" title="' + escape(state.folder) + '">' + escape(state.folder) + '</span></div>' +
-    '<div class="panel-tabs" aria-label="분석 화면">' + [["files", "폴더·파일"], ["largest", "대용량 파일"], ["extensions", "확장자"], ["duplicates", "중복 파일"]].map(([tab, label]) =>
-      button(label, "tab", state.tab === tab ? "active" : "", 'data-tab="' + tab + '" aria-pressed="' + (state.tab === tab) + '"')).join("") + '</div>' +
-    '<div class="searchbar"><label class="search-field">' + icon("search") + input("file-search", state.query, "파일·폴더 검색", "파일·폴더 이름 검색") + '</label>' +
-    '<select id="scope" aria-label="검색 범위">' + [["folder", "현재 폴더 안에서"], ["root", "현재 분석 위치"], ["all", "스캔한 위치 모두"], ["elsewhere", "다른 폴더 지정"], ["pc", "내 PC 전체"]].map(([scope, label]) => option(scope, label, state.scope)).join("") + '</select></div>' +
-    (state.scope === "elsewhere" ? '<div class="scope-path"><span>' + escape(state.searchFolder) + '</span>' + button("폴더 변경", "search-pick") + '</div>' :
-      state.settings.refresh && !state.query ? '<div class="live"><i></i> 목록 자동 갱신</div>' : '') +
+    '<div class="panel-tabs" aria-label="분석 화면">' + analysisTabs() + '</div>' + searchControls() +
     '<div class="list-grid' + (state.split ? ' has-split' : '') + '"><div id="rows">' + analyticsMarkup() + '</div>' + splitMarkup() + '</div><div class="list-status"><span id="row-status"></span>' + button("선택 항목 작업 ⌄", "menu") + '</div></section>' +
     '<aside class="detail" id="detail">' + detailMarkup() + '</aside></div>' +
     '<section class="map"><div class="map-head">' + icon("map") + '<strong>공간 지도</strong>' + button(state.map ? "접기 ↑" : "펼치기 ↓", "map") +
@@ -237,6 +353,7 @@ function renderApp() {
     $(".map").innerHTML = '<div class="map-head">' + icon("map") + '<strong>공간 지도</strong><span class="muted">스캔이 끝나면 표시됩니다.</span></div>';
   } else {
     updateStatus();
+    refreshSearchStatus();
   }
 }
 function updateStatus() {
@@ -281,7 +398,10 @@ function renderScene() {
       || data.find((row) => !row.folder && row.parent === state.folder);
     if (memo) state.selected = key(memo);
   }
-  if (current[0] === "search") state.query = "보고서";
+  if (current[0] === "search") {
+    state.query = "보고서";
+    state.tab = "matches";
+  }
   if (current[0] === "analytics") state.tab = "largest";
   renderApp();
   if (current[0] === "scan") scanRun();
@@ -300,10 +420,11 @@ function showMenu(kind, anchor, coordinates) {
   menu.className = "popover";
   menu.setAttribute("aria-label", kind === "drive" ? "스캔 대상 메뉴" : "선택 항목 작업 메뉴");
   const group = (title) => '<div class="menu-heading">' + title + '</div>';
+  const searchActions = item() && (usesDirectSearch() || state.tab === "matches") ? menuButton("용량 분석으로 이동", "search-analysis", "chart") : "";
   menu.innerHTML = kind === "drive" ? group("드라이브 선택") +
     menuButton("C: · 시스템", "drive-c", "disk") + menuButton("D: · 작업 공간", "drive-d", "disk") +
     group("분석·결과") + menuButton("분석 위치 관리", "locations", "folder") + menuButton("결과 저장·비교", "results", "save") :
-    menuButton("새 탭에서 열기", "new-tab", "tab") + menuButton("오른쪽에 열기", "split", "split") +
+    searchActions + menuButton("새 탭에서 열기", "new-tab", "tab") + menuButton("오른쪽에 열기", "split", "split") +
     menuButton("탐색기에서 열기", "open", "folder") + menuButton("경로 복사", "copy-path", "copy") +
     group("만들기·복사") + menuButton("새 폴더", "new-folder", "folder") + menuButton("다른 폴더에 복사", "transfer-copy", "copy") +
     group("원본 변경") + menuButton("이름 변경", "rename", "rename", true) + menuButton("다른 폴더로 이동", "transfer-move", "arrow", true) +
@@ -338,6 +459,7 @@ function scanConfirm() {
     button("취소", "close") + button("스캔 시작", "scan-run", "primary"));
 }
 function scanRun() {
+  if (usesDirectSearch()) closeDirectSearch();
   let completed = 0;
   const totals = summary(state.scanPath);
   const found = data.filter((row) => row.folder && row.parent === state.scanPath);
@@ -443,30 +565,75 @@ function changeName(create) {
     button("취소", "close") + button(create ? "폴더 만들기" : "이름 변경", "name-run", "primary"));
   $("#new-name").select();
 }
-function openSettings() {
+function openSettings(tab = "general") {
+  closeDialog();
   draft = { ...state.settings, map: state.map };
-  settings("general");
+  settings(tab);
 }
 function settings(tab) {
   const toggle = (label, field) => '<label class="setting">' + label + '<input type="checkbox" data-pref="' + field + '"' + (draft[field] ? " checked" : "") + '></label>';
   const scan = '<label class="setting">스캔 동시 작업 <select data-pref="workers">' + ["자동", "1개", "2개", "4개", "8개"].map((v) => option(v, v, draft.workers)).join("") + '</select></label>';
   const content = {
-    general: '<strong>스캔 및 갱신</strong>' + toggle("보고 있는 폴더 자동 갱신", "refresh") + scan + '<strong>화면</strong>' + toggle("공간 지도 표시", "map"),
-    scan: '<strong>스캔</strong>' + scan + '<p class="notice">작업 수는 기본 스캔에서 사용합니다.</p>',
+    general: '<strong>스캔 및 갱신</strong>' + toggle("보고 있는 폴더 자동 갱신", "refresh") + scan + '<hr><strong>시작 및 표시</strong>' +
+      toggle("시작할 때 관리자 권한 요청", "admin") + toggle("공간 지도 표시", "map"),
     search: '<strong>검색 및 단축키</strong>' + toggle("다른 앱에서도 검색 열기", "global") +
       '<label class="setting">검색 단축키 ' + input("shortcut", draft.shortcut, "검색 단축키") + '</label>' + toggle("창을 닫아도 백그라운드에서 실행", "background"),
-    display: '<strong>일반·표시</strong>' + toggle("공간 지도 표시", "map"),
-    info: '<strong>DiskWeave</strong><p class="notice">Windows 10/11 x64 · Apache 2.0</p><p class="notice">이 설정 화면은 예시입니다.</p>',
+    info: card("DiskWeave", "Developed by ghmin") + '<details><summary>도움말</summary><p class="notice">Ctrl+F 목록 검색 · Ctrl+L 스캔 대상<br>F5 선택 위치 다시 스캔<br>Ctrl+Shift+C 경로 복사</p></details><details><summary>글꼴 라이선스 · Pretendard</summary><a href="../assets/fonts/OFL.txt">SIL Open Font License</a></details>',
   };
+  const footer = button("닫기", "close") + (tab === "search" ? button("검색 설정 적용", "setting-apply", "primary", 'id="apply-search-settings" disabled') : "");
   showDialog("설정", "settings", '<div class="settings-layout"><div class="settings-nav">' +
-    [["general", "일반"], ["scan", "스캔"], ["search", "검색"], ["display", "표시"], ["info", "정보"]].map(([id, title]) => button(title, "setting-tab", id === tab ? "active" : "", 'data-tab="' + id + '"')).join("") +
-    '</div><div class="settings-content">' + content[tab] + '</div></div>', button("기본값 복원", "setting-reset", "", 'data-tab="' + tab + '"') + button("닫기", "close") + button("적용", "setting-apply", "primary"), { wide: true });
+    [["general", "일반"], ["search", "검색"], ["info", "정보"]].map(([id, title]) => button(title, "setting-tab", id === tab ? "active" : "", 'data-tab="' + id + '" aria-pressed="' + (id === tab) + '"')).join("") +
+    '</div><div class="settings-content">' + content[tab] + '</div></div>', footer);
+  updateSettingsApply();
 }
 function quickSearch() {
+  quick = { scope: "all", query: "", folder: "", kind: "all", mode: "name", search: null };
+  renderQuickSearch();
+}
+function renderQuickSearch() {
+  const direct = quick.scope !== "all";
   showDialog("빠른 검색", "search",
-    '<label class="search-field">' + icon("search") + input("quick-query", "", "빠른 검색", "파일 또는 폴더 이름") + '</label><div class="quick-results" id="quick-results"><p class="notice">검색어를 입력하세요.</p></div>',
+    '<select id="quick-scope" aria-label="빠른 검색 범위">' + [["all", "스캔한 위치"], ["elsewhere", "폴더 지정"], ["pc", "내 PC 전체"]].map(([id, label]) => option(id, label, quick.scope)).join("") + '</select>' +
+    (quick.scope === "elsewhere" ? input("quick-folder", quick.folder, "빠른 검색 폴더", "검색할 폴더 경로") : "") +
+    '<div class="quick-options"><select id="quick-kind" aria-label="항목 종류">' + [["all", "모두"], ["files", "파일"], ["folders", "폴더"]].map(([id, label]) => option(id, label, quick.kind)).join("") + '</select>' +
+    '<select id="quick-mode" aria-label="빠른 검색 기준">' + option("name", "이름", quick.mode) + option("path", "전체 경로", quick.mode) + '</select></div>' +
+    '<div class="quick-options"><label class="search-field">' + icon("search") + input("quick-query", quick.query, "빠른 검색", "파일 또는 폴더 찾기") + '</label>' +
+    (direct ? button("검색", "quick-start", "primary", 'id="quick-submit"') : "") + '</div>' +
+    '<div class="search-feedback"><span id="quick-status" role="status"></span><span id="quick-time"></span>' + button("중지", "quick-stop", "", 'id="quick-stop" hidden') + '</div><div class="quick-results" id="quick-results"></div>',
     button("설정", "quick-settings") + button("닫기", "close"));
+  refreshQuickSearch();
   $("#quick-query").focus();
+}
+
+function updateSettingsApply() {
+  const apply = $("#apply-search-settings");
+  if (apply) apply.disabled = ["global", "shortcut", "background"].every((key) => draft[key] === state.settings[key]);
+}
+
+function refreshQuickSearch() {
+  const direct = quick.scope !== "all";
+  const rows = direct ? quick.search?.rows || [] : matchingRows(quick.query, "all", quick.kind, quick.mode);
+  const search = quick.search;
+  const message = direct ? directSearchMessage(search, quick.scope) :
+    quick.query.trim() ? "검색 완료 · " + rows.length + "건" : "스캔한 위치 · 입력하면 검색";
+  if ($("#quick-status").textContent !== message) $("#quick-status").textContent = message;
+  $("#quick-time").textContent = search?.elapsed ? "경과 " + (search.elapsed / 1000).toFixed(1) + "초" : "";
+  $("#quick-stop").hidden = search?.phase !== "running";
+  if (direct) $("#quick-submit").disabled = !quick.query.trim() || search?.phase === "running";
+  $("#quick-results").innerHTML = rows.map((row) => button(escape(row.name) + '<small>' + escape(key(row)) + '</small>', "quick-hit", "", 'data-key="' + escape(key(row)) + '"')).join("");
+}
+
+function startQuickSearch() {
+  if (quick.scope === "all" || !quick.query.trim() || quick.search?.phase === "running") return;
+  if (quick.scope === "elsewhere" && !/^[a-z]:\\/i.test(quick.folder)) {
+    quick.search = { error: "검색할 폴더를 지정하세요." };
+    refreshQuickSearch();
+    $("#quick-folder").focus();
+    return;
+  }
+  quick.search = { phase: "running", rows: [], elapsed: 0 };
+  timer = runDemoSearch(matchingRows(quick.query, quick.scope, quick.kind, quick.mode, quick.folder), quick.search, refreshQuickSearch);
+  refreshQuickSearch();
 }
 function results() {
   showDialog("결과 저장·비교", "save", card(state.root, "현재 분석 위치") +
@@ -506,7 +673,10 @@ document.addEventListener("click", (event) => {
     case "back": case "forward":
       state.index += action === "back" ? -1 : 1; navigate(state.history[state.index], false); renderApp(); break;
     case "up": navigate(state.folder.split(slash).slice(0, -1).join(slash) || home); renderApp(); break;
-    case "tab": state.tab = tab; renderApp(); break;
+    case "tab":
+      if (usesDirectSearch()) closeDirectSearch();
+      if (tab === "files") { state.query = ""; state.selected = ""; }
+      state.tab = tab; renderApp(); break;
     case "map": state.map = !state.map; renderApp(); break;
     case "sort": state.largeFirst = !state.largeFirst; refreshRows(); break;
     case "drive": showMenu("drive", trigger); break;
@@ -516,7 +686,29 @@ document.addEventListener("click", (event) => {
     case "locations": closeMenu(); showDialog("분석 위치 관리", "folder", card(state.root, "선택 위치"), button("닫기", "close") + button("다른 폴더 선택", "pick", "primary")); break;
     case "pick": pickFolder(); break;
     case "search-pick": pickFolder("search"); break;
-    case "search-picked": state.searchFolder = folder; closeDialog(); renderApp(); break;
+    case "search-picked": state.searchFolder = folder; resetDirectSearch(); closeDialog(); renderApp(); $("#file-search").focus(); break;
+    case "search-start": startSearch(); break;
+    case "search-stop":
+      clearInterval(searchTimer); state.directSearch.phase = "stopped"; refreshSearchStatus(); break;
+    case "search-close": closeDirectSearch(); renderApp(); $("#file-search").focus(); break;
+    case "search-kind":
+      state.searchKind = trigger.dataset.kind; resetDirectSearch(); state.selected = ""; renderApp(); break;
+    case "search-analysis": {
+      const row = item();
+      if (!row) break;
+      const position = row.folder ? key(row) : row.parent;
+      closeMenu();
+      if (inTree(position, state.root)) {
+        navigate(position);
+        if (!row.folder) state.selected = key(row);
+        renderApp();
+      } else {
+        showDialog(row.folder ? "이 폴더 분석" : "이 파일이 있는 폴더 분석", "scan", card(position, "스캔 대상"),
+          button("취소", "close") + button("스캔 시작", "search-analysis-scan", "primary", 'data-folder="' + escape(position) + '"'));
+      }
+      break;
+    }
+    case "search-analysis-scan": state.scanPath = folder; state.drive = folder.slice(0, 2); scanConfirm(); break;
     case "scan-picked": state.scanPath = folder; state.drive = folder.slice(0, 2); closeDialog(); renderApp(); scanConfirm(); break;
     case "scan-confirm": scanConfirm(); break;
     case "scan-run": scanRun(); break;
@@ -599,11 +791,23 @@ document.addEventListener("click", (event) => {
     case "duplicate-start": state.duplicate = true; refreshRows(); break;
     case "duplicate-open": selectDemoFile(); renderApp(); break;
     case "settings": openSettings(); break;
-    case "quick-settings": openSettings(); settings("search"); break;
+    case "quick-settings": openSettings("search"); break;
     case "setting-tab": settings(tab); break;
-    case "setting-reset": draft = { ...preferences }; settings(tab); break;
-    case "setting-apply": state.settings = { ...draft }; state.map = draft.map; closeDialog(); renderApp(); status("시연 설정을 적용했습니다."); break;
-    case "quick": quickSearch(); break;
+    case "setting-apply": {
+      const shortcut = draft.shortcut.replace(/\s+/g, "");
+      if (!/^(?:(?:Ctrl|Alt|Shift|Win)\+)+(?:Space|F(?:[1-9]|1[0-9]|2[0-4])|[A-Z])$/i.test(shortcut)) {
+        $("#shortcut").setCustomValidity("Ctrl, Alt, Shift, Win과 Space, 영문자 또는 F1~F24를 조합하세요.");
+        $("#shortcut").reportValidity();
+        break;
+      }
+      draft.shortcut = shortcut;
+      $("#shortcut").value = shortcut;
+      for (const key of ["global", "shortcut", "background"]) state.settings[key] = draft[key];
+      updateSettingsApply();
+      break;
+    }
+    case "quick-start": startQuickSearch(); break;
+    case "quick-stop": clearInterval(timer); quick.search.phase = "stopped"; refreshQuickSearch(); break;
     case "quick-hit": {
       const result = data.find((row) => key(row) === trigger.dataset.key);
       if (result) { closeDialog(); navigate(result.folder ? key(result) : result.parent); if (!result.folder) state.selected = key(result); renderApp(); }
@@ -663,29 +867,59 @@ document.addEventListener("input", (event) => {
     }
   }
   if (control.id === "file-search") {
-    state.query = control.value; state.selected = ""; state.tab = "files"; refreshRows();
-    if ($(".live")) $(".live").hidden = Boolean(state.query);
-    document.querySelectorAll(".panel-tabs button").forEach((tab) => {
-      const active = tab.dataset.tab === "files"; tab.classList.toggle("active", active); tab.setAttribute("aria-pressed", active);
-    });
+    state.query = control.value; state.selected = ""; resetDirectSearch();
+    if (!usesDirectSearch()) state.tab = hasSearchResultsTab() ? "matches" : "files";
+    refreshSearch();
+  }
+  if (control.id === "search-folder") {
+    state.searchFolder = control.value; resetDirectSearch(); state.selected = ""; refreshSearch();
   }
   if (control.id === "scan-path") state.scanPath = control.value;
-  if (control.id === "shortcut") draft.shortcut = control.value;
-  if (control.id === "quick-query") {
-    const search = control.value.trim().toLowerCase();
-    const matches = search ? data.filter((row) => row.name.toLowerCase().includes(search)) : [];
-    $("#quick-results").innerHTML = matches.length ? matches.map((row) => button(escape(row.name) + '<small>' + escape(row.parent) + '</small>', "quick-hit", "", 'data-key="' + escape(key(row)) + '"')).join("") :
-      '<p class="notice">' + (search ? "검색 결과가 없습니다." : "검색어를 입력하세요.") + '</p>';
+  if (control.id === "shortcut") {
+    control.setCustomValidity(""); draft.shortcut = control.value; updateSettingsApply();
+  }
+  if (["quick-query", "quick-folder"].includes(control.id)) {
+    clearInterval(timer); quick.search = null;
+    quick[control.id === "quick-query" ? "query" : "folder"] = control.value;
+    refreshQuickSearch();
   }
 });
 document.addEventListener("change", (event) => {
   const control = event.target;
   if (control.id === "scope") {
-    state.scope = control.value;
+    const scope = control.value;
+    const direct = ["elsewhere", "pc"].includes(scope);
+    if (direct && !usesDirectSearch()) {
+      state.previousSearch = { scope: state.scope, query: state.query, tab: state.tab };
+    } else if (!direct) {
+      state.previousSearch = null;
+    }
+    state.scope = scope;
+    resetDirectSearch();
+    state.selected = "";
+    if (!direct) state.tab = hasSearchResultsTab() ? "matches" : "files";
     renderApp();
-    if (state.scope === "elsewhere") pickFolder("search");
+    $("#file-search").focus();
   }
-  if (control.dataset.pref) draft[control.dataset.pref] = control.type === "checkbox" ? control.checked : control.value;
+  if (control.id === "search-mode") {
+    state.searchMode = control.value; resetDirectSearch(); state.selected = ""; refreshSearch();
+  }
+  if (["quick-scope", "quick-mode", "quick-kind"].includes(control.id)) {
+    clearInterval(timer); quick.search = null;
+    quick[control.id.slice(6)] = control.value;
+    if (control.id === "quick-scope") renderQuickSearch(); else refreshQuickSearch();
+  }
+  if (control.dataset.pref) {
+    const field = control.dataset.pref;
+    const value = control.type === "checkbox" ? control.checked : control.value;
+    draft[field] = value;
+    if (field === "map") {
+      state.map = value; renderApp();
+    } else if (field === "refresh" || field === "admin" || field === "workers") {
+      state.settings[field] = value; refreshSearchStatus();
+    }
+    updateSettingsApply();
+  }
 });
 document.addEventListener("dblclick", (event) => {
   const row = event.target.closest("[data-row]");
@@ -704,6 +938,27 @@ document.addEventListener("contextmenu", (event) => {
 });
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") closeMenu();
+  if (event.isComposing) return;
+  const dialogOpen = $("#dialog").open;
+  if (!state.progress && state.settings.global && (!dialogOpen || quick) && !event.repeat) {
+    const parts = state.settings.shortcut.toLowerCase().split("+");
+    const key = event.key === " " ? "space" : (event.code?.startsWith("Key") ? event.code.slice(3).toLowerCase() : event.key.toLowerCase());
+    if (parts.at(-1) === key && event.ctrlKey === parts.includes("ctrl") && event.altKey === parts.includes("alt") &&
+        event.shiftKey === parts.includes("shift") && event.metaKey === parts.includes("win")) {
+      event.preventDefault();
+      if (quick) closeDialog(); else quickSearch();
+      return;
+    }
+  }
+  if (event.key === "Enter" && event.target.id === "quick-query" && quick) {
+    event.preventDefault(); startQuickSearch(); return;
+  }
+  if (!$("#dialog").open && event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && event.key.toLowerCase() === "f" && $("#file-search")) {
+    event.preventDefault(); $("#file-search").focus(); return;
+  }
+  if (event.key === "Enter" && event.target.id === "file-search" && usesDirectSearch()) {
+    event.preventDefault(); startSearch(); return;
+  }
   if (["ArrowLeft", "ArrowRight"].includes(event.key) && !event.isComposing &&
       !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
       !event.target.closest("input, textarea, select, [contenteditable]")) {

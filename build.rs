@@ -13,6 +13,7 @@ fn main() {
     let target = out.join("diskweave.res");
     let quote = |p: PathBuf| p.to_string_lossy().replace('\\', "/");
     let version = env::var("CARGO_PKG_VERSION").unwrap();
+    let author = env::var("CARGO_PKG_AUTHORS").unwrap();
     let numeric = version.replace('.', ",") + ",0";
     fs::write(
         &resource,
@@ -30,7 +31,7 @@ BEGIN
  BEGIN
   BLOCK "040904b0"
   BEGIN
-   VALUE "CompanyName", "DiskWeave"
+   VALUE "CompanyName", "{author}"
    VALUE "FileDescription", "DiskWeave 디스크 용량 분석"
    VALUE "FileVersion", "{version}.0"
    VALUE "ProductName", "DiskWeave"

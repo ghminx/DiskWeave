@@ -82,7 +82,7 @@ try {
         $relative = [IO.Path]::GetRelativePath($stage,$file.FullName).Replace('\','/')
         if ($relative -notin @('DiskWeave.exe','README.md','LICENSE','NOTICE','THIRD_PARTY_NOTICES.md') -and !$relative.StartsWith('licenses/')) { throw "허용하지 않은 포함 파일: $relative" }
     }
-    $zip = Join-Path $dist "DiskWeave-$version-windows-x64-preview.zip"
+    $zip = Join-Path $dist "DiskWeave-$version-windows-x64.zip"
     foreach ($file in Get-ChildItem -LiteralPath $stage -Recurse -File) { $file.LastWriteTimeUtc = [DateTime]::new(2000,1,1,0,0,0,[DateTimeKind]::Utc) }
     Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force
     Write-Output $zip

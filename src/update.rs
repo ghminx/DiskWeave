@@ -1,0 +1,387 @@
+mod install;
+mod network;
+
+pub use install::{finish_update, read_install_result, InstallResult};
+
+use serde::Deserialize;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::{ffi::OsStr, io, os::windows::ffi::OsStrExt};
+
+use eframe::egui;
+
+const REPOSITORY: &str = "ghminx/DiskWeave";
+const MAX_PACKAGE: usize = 64 * 1024 * 1024;
+const CURRENT: &str = env!("CARGO_PKG_VERSION");
+type Version = [u16; 3];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Release {
+    version: Version,
+    size: usize,
+    digest: [u8; 32],
+    download: String,
+}
+
+impl Release {
+    pub fn label(&self) -> String {
+        version_label(self.version)
+    }
+
+    pub fn page(&self) -> String {
+        format!(
+            "https://github.com/{REPOSITORY}/releases/tag/v{}",
+            self.label()
+        )
+    }
+}
+
+#[derive(Deserialize)]
+struct GithubRelease {
+    tag_name: String,
+    draft: bool,
+    prerelease: bool,
+    assets: Vec<GithubAsset>,
+}
+
+#[derive(Deserialize)]
+struct GithubAsset {
+    name: String,
+    browser_download_url: String,
+    size: usize,
+    digest: Option<String>,
+}
+
+fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
+    s.as_ref().encode_wide().chain([0]).collect()
+}
+
+fn version_label([major, minor, patch]: Version) -> String {
+    format!("{major}.{minor}.{patch}")
+}
+
+fn version(label: &str) -> Option<Version> {
+    let mut parts = label.split('.');
+    let parsed = [
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+    ];
+    (parts.next().is_none() && version_label(parsed) == label).then_some(parsed)
+}
+
+fn digest(hex: &str) -> Option<[u8; 32]> {
+    if hex.len() != 64 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut hash = [0u8; 32];
+    for (i, byte) in hash.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(hash)
+}
+
+fn published_update(body: &[u8], current: Version) -> io::Result<Option<Release>> {
+    let releases: Vec<GithubRelease> =
+        serde_json::from_slice(body).map_err(crate::output::json_error)?;
+    Ok(releases
+        .into_iter()
+        .filter_map(|release| {
+            let label = release.tag_name.strip_prefix('v')?;
+            let version = version(label)?;
+            if release.draft || release.prerelease || version <= current {
+                return None;
+            }
+            let name = format!("DiskWeave-{label}-windows-x64.zip");
+            let download = format!(
+                "/{REPOSITORY}/releases/download/{}/{name}",
+                release.tag_name
+            );
+            let expected = format!("https://github.com{download}");
+            let asset = release.assets.into_iter().find(|asset| {
+                asset.name == name
+                    && asset.browser_download_url == expected
+                    && (1..=MAX_PACKAGE).contains(&asset.size)
+            })?;
+            Some(Release {
+                version,
+                size: asset.size,
+                digest: digest(asset.digest?.strip_prefix("sha256:")?)?,
+                download,
+            })
+        })
+        .max_by_key(|release| release.version))
+}
+
+fn check_published() -> io::Result<Option<Release>> {
+    let current = version(CURRENT).ok_or_else(|| io::Error::other("현재 앱 버전 확인 실패"))?;
+    let path = format!("/repos/{REPOSITORY}/releases?per_page=30");
+    let body = network::get("api.github.com", &path, 2 * 1024 * 1024)?;
+    published_update(&body, current)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CheckOutcome {
+    Quiet,
+    Current,
+    Unavailable,
+    Available(Release),
+}
+
+fn check_outcome(manual: bool, result: io::Result<Option<Release>>) -> CheckOutcome {
+    match result {
+        Ok(Some(release)) => CheckOutcome::Available(release),
+        Ok(None) if manual => CheckOutcome::Current,
+        Err(_) if manual => CheckOutcome::Unavailable,
+        _ => CheckOutcome::Quiet,
+    }
+}
+
+enum Job {
+    Check {
+        manual: bool,
+        result: Receiver<io::Result<Option<Release>>>,
+    },
+    Download(Receiver<io::Result<install::Prepared>>),
+}
+
+#[derive(Default)]
+pub struct Controller {
+    job: Option<Job>,
+    offer: Option<Release>,
+    prepared: Option<install::Prepared>,
+    status: Option<String>,
+}
+
+fn worker<T: Send + 'static>(
+    ctx: &egui::Context,
+    action: impl FnOnce() -> T + Send + 'static,
+) -> io::Result<Receiver<T>> {
+    let (send, receive) = mpsc::channel();
+    let ctx = ctx.clone();
+    std::thread::Builder::new()
+        .name("diskweave-update".into())
+        .spawn(move || {
+            let _ = send.send(action());
+            ctx.request_repaint();
+        })?;
+    Ok(receive)
+}
+
+fn completed<T>(result: &Receiver<io::Result<T>>) -> Option<io::Result<T>> {
+    match result.try_recv() {
+        Ok(value) => Some(value),
+        Err(TryRecvError::Empty) => None,
+        Err(TryRecvError::Disconnected) => {
+            Some(Err(io::Error::other("업데이트 작업이 중단됐습니다")))
+        }
+    }
+}
+
+impl Controller {
+    pub fn record_startup_result(&mut self, result: String) {
+        self.status = Some(result);
+    }
+
+    pub fn check(&mut self, ctx: &egui::Context, manual: bool) {
+        if let Some(Job::Check {
+            manual: visible, ..
+        }) = &mut self.job
+        {
+            *visible |= manual;
+            return;
+        }
+        if self.job.is_some() || self.prepared.is_some() {
+            return;
+        }
+        match worker(ctx, check_published) {
+            Ok(result) => {
+                self.job = Some(Job::Check { manual, result });
+                if manual {
+                    self.status = None;
+                }
+            }
+            Err(_) if manual => self.report_unavailable(),
+            Err(_) => {}
+        }
+    }
+
+    fn report_unavailable(&mut self) {
+        self.status =
+            Some("업데이트를 확인하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도하세요.".into());
+    }
+
+    pub fn poll(&mut self) {
+        match self.job.as_ref() {
+            Some(Job::Check { manual, result }) => {
+                let Some(result) = completed(result) else {
+                    return;
+                };
+                let outcome = check_outcome(*manual, result);
+                self.job = None;
+                match outcome {
+                    CheckOutcome::Available(release) => {
+                        self.offer = Some(release);
+                        self.status = None;
+                    }
+                    CheckOutcome::Current => {
+                        self.offer = None;
+                        self.status = Some("설치할 새 버전이 없습니다.".into());
+                    }
+                    CheckOutcome::Unavailable => self.report_unavailable(),
+                    CheckOutcome::Quiet => {}
+                }
+            }
+            Some(Job::Download(result)) => {
+                let Some(result) = completed(result) else {
+                    return;
+                };
+                self.job = None;
+                match result {
+                    Ok(prepared) => self.prepared = Some(prepared),
+                    Err(e) => self.status = Some(format!("업데이트를 준비하지 못했습니다. {e}")),
+                }
+            }
+            None => {}
+        }
+    }
+
+    pub fn start_if_ready(&mut self, idle: bool) -> bool {
+        if !idle {
+            return false;
+        }
+        let Some(prepared) = self.prepared.take() else {
+            return false;
+        };
+        match prepared.start() {
+            Ok(()) => {
+                self.offer = None;
+                self.status = Some("업데이트를 적용하고 다시 시작합니다.".into());
+                true
+            }
+            Err(e) => {
+                self.status = Some(format!("업데이트를 시작하지 못했습니다. {e}"));
+                false
+            }
+        }
+    }
+
+    pub fn available_version(&self) -> Option<String> {
+        self.offer.as_ref().map(Release::label)
+    }
+
+    pub fn show_settings(&mut self, ui: &mut egui::Ui, idle: bool) {
+        let downloading = matches!(self.job, Some(Job::Download(_)));
+        let checking = matches!(self.job, Some(Job::Check { .. }));
+        let manual_check = matches!(self.job, Some(Job::Check { manual: true, .. }));
+        let waiting = self.prepared.is_some();
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(
+                    !manual_check && !downloading && !waiting,
+                    egui::Button::new("업데이트 확인"),
+                )
+                .clicked()
+            {
+                self.check(ui.ctx(), true);
+            }
+            if let Some(release) = &self.offer {
+                if ui
+                    .add_enabled(
+                        idle && !downloading && !waiting && !checking,
+                        egui::Button::new("업데이트하고 다시 시작").fill(crate::ui_style::SELECTED),
+                    )
+                    .clicked()
+                {
+                    let release = release.clone();
+                    self.status = None;
+                    match worker(ui.ctx(), move || install::prepare(&release)) {
+                        Ok(result) => self.job = Some(Job::Download(result)),
+                        Err(e) => {
+                            self.status = Some(format!("업데이트를 시작하지 못했습니다. {e}"))
+                        }
+                    }
+                }
+            }
+        });
+        if let Some(release) = &self.offer {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("새 버전 {}", release.label()));
+                ui.hyperlink_to("릴리스 보기", release.page());
+            });
+        }
+        if downloading || checking {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.small(if downloading {
+                    "업데이트 다운로드 및 확인 중…"
+                } else {
+                    "업데이트 확인 중…"
+                });
+            });
+        } else if waiting || self.offer.is_some() && !idle {
+            ui.small("진행 중인 작업이 끝나면 업데이트할 수 있습니다.");
+            if waiting && ui.button("업데이트 취소").clicked() {
+                self.prepared = None;
+            }
+        }
+        if let Some(status) = &self.status {
+            ui.small(status);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unreachable_connection_is_silent_on_startup_and_reported_on_request() {
+        let socket = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = socket.local_addr().unwrap().port();
+        drop(socket);
+        let offline = || network::request("127.0.0.1", port, "/releases", 1024).map(|_| None);
+        assert_eq!(check_outcome(false, offline()), CheckOutcome::Quiet);
+        assert_eq!(check_outcome(true, offline()), CheckOutcome::Unavailable);
+        assert_eq!(check_outcome(true, Ok(None)), CheckOutcome::Current);
+    }
+
+    #[test]
+    fn offers_the_highest_newer_verified_windows_package() {
+        let entry = |label: &str, draft, prerelease, digest: Option<String>, origin: &str| {
+            let name = format!("DiskWeave-{label}-windows-x64.zip");
+            serde_json::json!({
+                "tag_name": format!("v{label}"), "draft": draft, "prerelease": prerelease,
+                "assets":[{
+                    "name": name, "size": 8192, "digest": digest,
+                    "browser_download_url": format!("{origin}/{REPOSITORY}/releases/download/v{label}/{name}")
+                }]
+            })
+        };
+        let checksum = Some(format!("sha256:{}", "01".repeat(32)));
+        let origin = "https://github.com";
+        let entries = vec![
+            entry("0.1.16", false, true, checksum.clone(), origin),
+            entry("2.0.0", true, false, checksum.clone(), origin),
+            entry("1.3.0", false, true, checksum.clone(), origin),
+            entry("1.2.0", false, false, None, origin),
+            entry(
+                "1.1.0",
+                false,
+                false,
+                checksum.clone(),
+                "https://elsewhere.invalid",
+            ),
+            entry("1.0.1", false, false, checksum.clone(), origin),
+            entry("1.0.0", false, false, checksum, origin),
+        ];
+        let body = serde_json::to_vec(&entries).unwrap();
+        let offered = published_update(&body, [1, 0, 0]).unwrap().unwrap();
+        assert_eq!(offered.version, [1, 0, 1]);
+        assert_eq!(offered.digest, [1; 32]);
+        assert_eq!(
+            offered.page(),
+            "https://github.com/ghminx/DiskWeave/releases/tag/v1.0.1"
+        );
+        assert!(published_update(&body, [1, 0, 1]).unwrap().is_none());
+    }
+}
