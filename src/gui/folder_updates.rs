@@ -821,10 +821,10 @@ mod tests {
         let ctx = egui::Context::default();
         crate::ui_style::apply(&ctx);
         observe(&mut app, &ctx, &["cleanup.bin", "목록 자동 갱신"], &[]);
-        assert_summary(&app, &ctx, "12 B · 마지막 스캔 기준");
+        assert_summary(&app, &ctx, "12 B");
         fs::remove_file(removed).unwrap();
         observe(&mut app, &ctx, &["keep.bin"], &["cleanup.bin"]);
-        assert_summary(&app, &ctx, "12 B · 마지막 스캔 기준");
+        assert_summary(&app, &ctx, "12 B");
         assert_drawn(&ctx, 208.0, "12 B · 마지막 스캔 기준", |ui| {
             app.details(ui);
         });
@@ -849,13 +849,13 @@ mod tests {
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
         }
-        assert_summary(&app, &ctx, "7 B · 마지막 스캔 기준");
+        assert_summary(&app, &ctx, "7 B");
         assert_drawn(&ctx, 208.0, "7 B · 마지막 스캔 기준", |ui| {
             app.details(ui)
         });
         fs::write(fixture.0.join("keep.bin"), [0; 2]).unwrap();
         observe(&mut app, &ctx, &["keep.bin", "2 B"], &[]);
-        assert_summary(&app, &ctx, "7 B · 마지막 스캔 기준");
+        assert_summary(&app, &ctx, "7 B");
     }
 
     #[track_caller]
@@ -911,14 +911,14 @@ mod tests {
         app.file_refresh
             .begin(&app.scan, std::slice::from_ref(&file), None)
             .unwrap();
-        assert_summary(&app, &ctx, "3 B · 마지막 스캔 기준");
+        assert_summary(&app, &ctx, "3 B");
         app.select_registered_location(touched_id);
         assert_summary(&app, &ctx, "11 B · 갱신 중 · 이전 값");
         while app.file_refresh.busy() {
             app.file_tick();
             assert!(Instant::now() < deadline);
         }
-        assert_summary(&app, &ctx, "8 B · 마지막 스캔 기준");
+        assert_summary(&app, &ctx, "8 B");
 
         let offline = fixture.0.join("offline");
         fs::rename(&touched, &offline).unwrap();
@@ -939,7 +939,7 @@ mod tests {
             app.file_tick();
             assert!(Instant::now() < deadline);
         }
-        assert_summary(&app, &ctx, "8 B · 마지막 스캔 기준");
+        assert_summary(&app, &ctx, "8 B");
 
         fs::remove_file(&file).unwrap();
         app.file_refresh.begin(&app.scan, &[file], None).unwrap();
@@ -1264,7 +1264,7 @@ mod tests {
         fs::write(&file, [0; 20]).unwrap();
         assert_eq!(fs::metadata(&child).unwrap().modified().unwrap(), before);
         observe(&mut app, &ctx, &["child", "5 B"], &[]);
-        assert_summary(&app, &ctx, "5 B · 마지막 스캔 기준");
+        assert_summary(&app, &ctx, "5 B");
     }
     #[test]
     fn details_do_not_use_previous_rows_after_file_refresh() {

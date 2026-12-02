@@ -119,6 +119,7 @@ pub struct UiSettings {
     pub map_collapsed: bool,
     pub workers: u8,
     pub folder_auto_refresh: bool,
+    pub request_admin_on_startup: bool,
 }
 impl Default for UiSettings {
     fn default() -> Self {
@@ -131,6 +132,7 @@ impl Default for UiSettings {
             map_collapsed: false,
             workers: 0,
             folder_auto_refresh: true,
+            request_admin_on_startup: false,
         }
     }
 }
@@ -229,6 +231,8 @@ mod tests {
         assert_eq!(settings.quick, quick);
         assert!(settings.ui.folder_auto_refresh);
         settings.ui.folder_auto_refresh = false;
+        assert!(!settings.ui.request_admin_on_startup);
+        settings.ui.request_admin_on_startup = true;
         settings.ui.map_collapsed = true;
         settings.ui.columns = Some([160.0; 8]);
         settings.ui.workers = 4;

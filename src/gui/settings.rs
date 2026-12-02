@@ -149,7 +149,7 @@ impl DiskWeaveApp {
                 egui::ScrollArea::vertical()
                     .max_height((ctx.content_rect().height() - 130.0).max(140.0))
                     .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 8.0;
+                        ui.spacing_mut().item_spacing.y = 5.0;
                         ui.label(
                             egui::RichText::new("스캔 및 갱신")
                                 .strong()
@@ -161,6 +161,11 @@ impl DiskWeaveApp {
                             self.folder_refresh_disabled = !refresh;
                         }
                         setting_row(ui, "스캔 동시 작업", |ui| self.scan_settings(ui));
+                        toggle(
+                            ui,
+                            "시작할 때 관리자 권한 요청",
+                            &mut self.request_admin_on_startup,
+                        );
                         ui.separator();
                         ui.label(
                             egui::RichText::new("검색 및 단축키")

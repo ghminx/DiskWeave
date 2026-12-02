@@ -66,6 +66,7 @@ pub struct DiskWeaveApp {
     window_restore: Option<(crate::app_settings::WindowState, u8)>,
     history: crate::navigation::History,
     folder_refresh_disabled: bool,
+    request_admin_on_startup: bool,
     visible_watches: crate::visible_watch::VisibleWatches,
     live_rows: folder_updates::LiveRows,
     parked_live_rows: folder_updates::LiveRows,
@@ -113,12 +114,25 @@ pub struct DiskWeaveApp {
     detail_context: Option<(u64, Option<u64>, bool, usize, SearchInput, bool)>,
 }
 
-pub fn run() -> eframe::Result {
+pub fn run(relaunched: bool) -> eframe::Result {
     let settings_path = crate::quick_settings::path();
     let settings = settings_path
         .as_ref()
         .map_err(|e| e.to_string())
         .and_then(|p| crate::app_settings::load(p).map_err(|e| e.to_string()));
+    let request_elevation = !relaunched
+        && settings
+            .as_ref()
+            .is_ok_and(|settings| settings.ui.request_admin_on_startup);
+    let elevation_error = match crate::elevation::request_if_needed(
+        request_elevation,
+        crate::elevation::is_elevated,
+        crate::elevation::launch_gui,
+    ) {
+        Ok(true) => return Ok(()),
+        Ok(false) => None,
+        Err(e) => Some(format!("관리자 권한을 요청하지 못했습니다. {e}")),
+    };
     let icon =
         eframe::icon_data::from_png_bytes(include_bytes!("../assets/brand/diskweave-icon.png"))
             .expect("프로젝트 아이콘 PNG");
@@ -140,7 +154,12 @@ pub fn run() -> eframe::Result {
             let mut app = DiskWeaveApp::new();
             app.settings_path = settings_path.ok();
             match settings {
-                Ok(settings) => app.apply_ui_settings(settings.ui),
+                Ok(settings) => {
+                    app.apply_ui_settings(settings.ui);
+                    if elevation_error.is_some() {
+                        app.settings_error = elevation_error;
+                    }
+                }
                 Err(e) => {
                     app.settings_error = Some(format!("화면 설정을 불러오지 못했습니다: {e}"))
                 }
@@ -1054,6 +1073,7 @@ impl DiskWeaveApp {
     }
     fn apply_ui_settings(&mut self, settings: crate::app_settings::UiSettings) {
         self.folder_refresh_disabled = !settings.folder_auto_refresh;
+        self.request_admin_on_startup = settings.request_admin_on_startup;
         self.search.widths.restore(settings.columns);
         self.search.input.sort = settings.sort;
         self.search.input.descending = settings.descending;
@@ -1098,6 +1118,7 @@ impl DiskWeaveApp {
                 _ => 8,
             },
             folder_auto_refresh: !self.folder_refresh_disabled,
+            request_admin_on_startup: self.request_admin_on_startup,
         }
     }
     fn save_ui_settings(&mut self) {
@@ -2631,7 +2652,7 @@ impl DiskWeaveApp {
         }
     }
 
-    fn size_note(&self, sources: &[Snapshot]) -> Option<&'static str> {
+    fn size_note(&self, sources: &[Snapshot], include_last_scan: bool) -> Option<&'static str> {
         let mut highest = None;
         let mut following = false;
         for source in sources {
@@ -2640,6 +2661,7 @@ impl DiskWeaveApp {
             following |= freshness.is_none();
         }
         match highest? {
+            SizeFreshness::LastScan if !include_last_scan => None,
             SizeFreshness::LastScan if following => Some("일부는 마지막 스캔 기준"),
             other => Some(other.label()),
         }
@@ -2689,7 +2711,7 @@ impl DiskWeaveApp {
         let stale = sources
             .iter()
             .any(|s| self.scan.get(s.id).is_some_and(|e| e.stale));
-        let size_note = self.size_note(&sources);
+        let size_note = self.size_note(&sources, false);
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 22.0;
             ui.spacing_mut().interact_size.y = 22.0;
@@ -3802,7 +3824,7 @@ impl DiskWeaveApp {
             .map
             .output
             .as_ref()
-            .and_then(|output| self.size_note(&output.sources));
+            .and_then(|output| self.size_note(&output.sources, true));
         if let Some(event) = self.map_view.show(ui, &self.map, selected, size_note) {
             match event {
                 MapEvent::Pick(row) => self.pick_map(row),
@@ -5030,6 +5052,10 @@ mod session_tests {
             assert!(first_bar.bottom() < visible_text(&first, "스캔 중").unwrap().top());
             let second_bar = marker(&draw(&app, 0.75)).expect("계속 진행 중인 스캔");
             assert!(second_bar.left() > first_bar.left());
+            let right_bar = marker(&draw(&app, 1.5)).expect("오른쪽 끝의 진행 막대");
+            let return_bar = marker(&draw(&app, 2.25)).expect("돌아오는 진행 막대");
+            assert!(return_bar.left() < right_bar.left());
+            assert!((return_bar.width() - first_bar.width()).abs() < 0.01);
 
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
             while app.scan.is_running() {
@@ -5037,14 +5063,15 @@ mod session_tests {
                 assert!(std::time::Instant::now() < deadline);
                 std::thread::yield_now();
             }
-            let completed = draw(&app, 1.0);
+            let completed = draw(&app, 2.5);
             assert!(visible_text(&completed, "분석 완료").is_some());
+            assert!(visible_text(&completed, "4 B").is_some());
             assert!(visible_text(&completed, "파일 1개").is_some());
             assert!(marker(&completed).is_none());
 
             app.scan.start(fixture.0.clone()).unwrap();
             app.scan.cancel();
-            let cancelling = draw(&app, 1.25);
+            let cancelling = draw(&app, 2.75);
             assert!(visible_text(&cancelling, "취소 중").is_some());
             assert!(marker(&cancelling).is_some());
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -5053,7 +5080,7 @@ mod session_tests {
                 assert!(std::time::Instant::now() < deadline);
                 std::thread::yield_now();
             }
-            assert!(marker(&draw(&app, 1.5)).is_none());
+            assert!(marker(&draw(&app, 3.0)).is_none());
         }
     }
 
@@ -5243,6 +5270,8 @@ mod session_tests {
         assert!(shortcut.right() + 40.0 < change.left());
         let toggle = visible_text(&frame, "보고 있는 폴더 자동 갱신").unwrap();
         click_at(&mut draw, toggle.center());
+        let elevation = visible_text(&draw(Vec::new()), "시작할 때 관리자 권한 요청").unwrap();
+        click_at(&mut draw, elevation.center());
         let close = visible_text(&draw(Vec::new()), "닫기").expect("설정 닫기");
         click_at(&mut draw, close.center());
         assert!(app.settings_draft.is_none());
@@ -5256,6 +5285,7 @@ mod session_tests {
         let mut restored = DiskWeaveApp::new();
         restored.apply_ui_settings(crate::app_settings::load(&path).unwrap().ui);
         assert!(restored.folder_refresh_disabled);
+        assert!(restored.request_admin_on_startup);
         app.open_settings(&ctx);
         let mut draw = |events| frame_for(&mut app, events);
         draw(Vec::new());

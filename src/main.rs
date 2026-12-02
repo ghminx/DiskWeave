@@ -9,6 +9,7 @@ mod drives;
 mod duplicate_job;
 mod duplicate_ui;
 mod duplicates;
+mod elevation;
 mod engine;
 mod explorer;
 mod export;
@@ -103,8 +104,9 @@ fn run() -> io::Result<()> {
     if arguments.first().is_some_and(|a| a == "--ntfs-worker") {
         return ntfs_helper::worker(&arguments[1..]);
     }
-    if arguments.is_empty() || arguments.as_slice() == ["--gui-elevated"] {
-        return gui::run().map_err(|error| io::Error::other(error.to_string()));
+    let relaunched = arguments.as_slice() == [elevation::GUI_ARGUMENT];
+    if arguments.is_empty() || relaunched {
+        return gui::run(relaunched).map_err(|error| io::Error::other(error.to_string()));
     }
     // GUI 기본 실행에서도 부모 콘솔과 리다이렉트된 CLI 출력 유지
     unsafe {
