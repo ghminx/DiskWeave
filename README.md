@@ -14,12 +14,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ghminx/DiskWeave/releases/download/v0.1.15/DiskWeave-0.1.15-windows-x64-preview.zip"><img src="https://img.shields.io/badge/Download-Windows%20x64-246FA8?style=for-the-badge" alt="Download for Windows x64"></a>
+  <a href="https://github.com/ghminx/DiskWeave/releases/download/v0.1.16/DiskWeave-0.1.16-windows-x64-preview.zip"><img src="https://img.shields.io/badge/Download-Windows%20x64-246FA8?style=for-the-badge" alt="Download for Windows x64"></a>
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick Start</a> · <a href="docs/portable-readme.md">사용자 안내</a> · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v0.1.15">Release Notes</a><br>
-  <sub>Windows 10/11 x64 · Portable ZIP · v0.1.15 Preview</sub><br>
+  <a href="#quick-start">Quick Start</a> · <a href="docs/portable-readme.md">사용자 안내</a> · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v0.1.16">Release Notes</a><br>
+  <sub>Windows 10/11 x64 · Portable ZIP · v0.1.16 Preview</sub><br>
   <strong>한국어</strong> · <a href="README.en.md">English</a>
 </p>
 
@@ -54,7 +54,7 @@
 
 삭제는 확인창에서 한 번 확인하면 시작됩니다. 기본은 휴지통 이동이며, **영구 삭제**를 직접 선택할 수 있습니다. 진행률을 계산할 수 있는 작업은 처리한 항목을 기준으로 표시합니다.
 
-이 프리뷰는 개발 PC에서 검증했습니다. 배포용 실행 파일은 코드 서명이 없어 Windows 11의 Smart App Control 설정에 따라 실행이 차단될 수 있습니다. [v0.1.15 릴리스 노트](https://github.com/ghminx/DiskWeave/releases/tag/v0.1.15)
+이 프리뷰는 개발 PC에서 검증했습니다. 배포용 실행 파일은 코드 서명이 없어 Windows 11의 Smart App Control 설정에 따라 실행이 차단될 수 있습니다. [v0.1.16 릴리스 노트](https://github.com/ghminx/DiskWeave/releases/tag/v0.1.16)
 
 ## Build from Source
 

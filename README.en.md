@@ -14,12 +14,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ghminx/DiskWeave/releases/download/v0.1.15/DiskWeave-0.1.15-windows-x64-preview.zip"><img src="https://img.shields.io/badge/Download-Windows%20x64-246FA8?style=for-the-badge" alt="Download for Windows x64"></a>
+  <a href="https://github.com/ghminx/DiskWeave/releases/download/v0.1.16/DiskWeave-0.1.16-windows-x64-preview.zip"><img src="https://img.shields.io/badge/Download-Windows%20x64-246FA8?style=for-the-badge" alt="Download for Windows x64"></a>
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick Start</a> · <a href="docs/portable-readme.md">User Guide (Korean)</a> · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v0.1.15">Release Notes</a><br>
-  <sub>Windows 10/11 x64 · Portable ZIP · v0.1.15 Preview</sub><br>
+  <a href="#quick-start">Quick Start</a> · <a href="docs/portable-readme.md">User Guide (Korean)</a> · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v0.1.16">Release Notes</a><br>
+  <sub>Windows 10/11 x64 · Portable ZIP · v0.1.16 Preview</sub><br>
   <a href="README.md">한국어</a> · <strong>English</strong>
 </p>
 
@@ -54,7 +54,7 @@ DiskWeave can refresh the list as files change in an open folder. Storage totals
 
 Deletion starts after one confirmation. Files go to the Recycle Bin by default, with a separate option to delete them permanently. When measurable, progress is based on the number of items processed.
 
-This preview was tested on the development PC. The distributed executable is unsigned, so Smart App Control on Windows 11 may block it. [v0.1.15 release notes](https://github.com/ghminx/DiskWeave/releases/tag/v0.1.15)
+This preview was tested on the development PC. The distributed executable is unsigned, so Smart App Control on Windows 11 may block it. [v0.1.16 release notes](https://github.com/ghminx/DiskWeave/releases/tag/v0.1.16)
 
 ## Build from Source
 
