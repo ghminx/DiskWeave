@@ -11,7 +11,15 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
-use windows_sys::Win32::{Foundation::GENERIC_READ, Storage::FileSystem::*};
+use windows_sys::Win32::{
+    Foundation::GENERIC_READ,
+    Storage::FileSystem::*,
+    System::{
+        Ioctl::FSCTL_GET_REPARSE_POINT,
+        SystemServices::{IO_REPARSE_TAG_MOUNT_POINT, IO_REPARSE_TAG_SYMLINK},
+        IO::DeviceIoControl,
+    },
+};
 #[derive(Clone, Debug)]
 pub enum Action {
     NewFolder { parent: PathBuf, name: OsString },
@@ -45,8 +53,13 @@ pub struct Target {
     id: (u64, [u8; 16]),
     pub bytes: u64,
     modified: u64,
+    reparse_tag: u32,
 }
 impl Target {
+    pub(crate) fn is_link(&self) -> bool {
+        self.reparse_tag != 0
+    }
+
     pub fn identity(&self) -> crate::metadata::Identity {
         crate::metadata::Identity {
             volume: self.id.0,
@@ -55,9 +68,12 @@ impl Target {
     }
 
     pub fn capture(path: &Path) -> io::Result<Self> {
+        Self::capture_for(path, false)
+    }
+    fn capture_for(path: &Path, allow_link: bool) -> io::Result<Self> {
         let path = std::path::absolute(path)?;
-        for part in path.ancestors() {
-            if fs::symlink_metadata(part)?.file_attributes() & 0x400 != 0 {
+        for part in path.ancestors().skip(usize::from(allow_link)) {
+            if fs::symlink_metadata(part)?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
                 return Err(io::Error::other(
                     "Junction·Symbolic Link 경로는 변경할 수 없습니다",
                 ));
@@ -68,13 +84,19 @@ impl Target {
             .share_mode(7)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
             .open(&path)?;
-        Self::from_file(path, &file)
+        Self::from_file(path, &file, allow_link)
     }
-    fn from_file(path: PathBuf, file: &File) -> io::Result<Self> {
+    fn from_file(path: PathBuf, file: &File, allow_link: bool) -> io::Result<Self> {
         let metadata = file.metadata()?;
-        if metadata.file_attributes() & 0x400 != 0 {
+        let reparse_tag = if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+            0
+        } else if allow_link {
+            deletion_link_tag(file).map_err(|error| {
+                io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+            })?
+        } else {
             return Err(io::Error::other("재분석 지점은 변경할 수 없습니다"));
-        }
+        };
         let mut info: FILE_ID_INFO = unsafe { std::mem::zeroed() };
         // 같은 열린 핸들의 종류·ID를 확인하며 파일 내용을 읽지 않는 준비 단계.
         if unsafe {
@@ -94,15 +116,17 @@ impl Target {
             id: (info.VolumeSerialNumber, info.FileId.Identifier),
             bytes: metadata.len(),
             modified: metadata.last_write_time(),
+            reparse_tag,
         })
     }
     fn unchanged(&self, now: &Self) -> bool {
         now.id == self.id
             && now.directory == self.directory
+            && now.reparse_tag == self.reparse_tag
             && (self.directory || (now.bytes == self.bytes && now.modified == self.modified))
     }
     pub fn verify(&self) -> io::Result<()> {
-        if !self.unchanged(&Self::capture(&self.path)?) {
+        if !self.unchanged(&Self::capture_for(&self.path, self.is_link())?) {
             return Err(io::Error::other(
                 "준비한 뒤 대상이 변경되었습니다. 다시 선택하세요",
             ));
@@ -115,11 +139,59 @@ impl Target {
             .share_mode(1)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
             .open(&self.path)?;
-        if !self.unchanged(&Self::from_file(self.path.clone(), &file)?) {
+        if !self.unchanged(&Self::from_file(self.path.clone(), &file, false)?) {
             return Err(io::Error::other("복사 직전 원본이 변경되었습니다"));
         }
         Ok(file)
     }
+}
+
+fn deletion_link_tag(file: &File) -> io::Result<u32> {
+    let mut data = [0u8; MAXIMUM_REPARSE_DATA_BUFFER_SIZE as usize];
+    let mut len = 0;
+    if unsafe {
+        DeviceIoControl(
+            file.as_raw_handle(),
+            FSCTL_GET_REPARSE_POINT,
+            std::ptr::null(),
+            0,
+            data.as_mut_ptr().cast(),
+            data.len() as u32,
+            &mut len,
+            std::ptr::null_mut(),
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    let data = &data[..len as usize];
+    let tag = data.first_chunk::<4>().copied().map(u32::from_le_bytes);
+    match tag {
+        Some(IO_REPARSE_TAG_SYMLINK) => Ok(IO_REPARSE_TAG_SYMLINK),
+        Some(IO_REPARSE_TAG_MOUNT_POINT) if is_directory_junction(data) => {
+            Ok(IO_REPARSE_TAG_MOUNT_POINT)
+        }
+        _ => Err(io::Error::other(
+            "지원하지 않는 재분석 지점은 삭제할 수 없습니다",
+        )),
+    }
+}
+
+fn is_directory_junction(data: &[u8]) -> bool {
+    // 같은 태그를 쓰는 볼륨 마운트 지점과 일반 폴더 정션 구분.
+    let Some(&[offset_lo, offset_hi, size_lo, size_hi]) = data.get(8..12) else {
+        return false;
+    };
+    let offset = 16 + u16::from_le_bytes([offset_lo, offset_hi]) as usize;
+    let size = u16::from_le_bytes([size_lo, size_hi]) as usize;
+    let Some(name) = data.get(offset..offset + size) else {
+        return false;
+    };
+    matches!(
+        name.get(..14),
+        Some([b'\\', 0, b'?', 0, b'?', 0, b'\\', 0, drive, 0, b':', 0, b'\\', 0])
+            if drive.is_ascii_alphabetic()
+    )
 }
 #[derive(Clone, Debug, Default)]
 pub struct Progress {
@@ -258,16 +330,20 @@ fn existing(path: &Path) -> io::Result<Option<Target>> {
         Err(e) => Err(e),
     }
 }
-fn collect(source: &Target, cancel: &impl Fn() -> bool) -> io::Result<Vec<Target>> {
+fn collect(
+    source: &Target,
+    allow_links: bool,
+    cancel: &impl Fn() -> bool,
+) -> io::Result<Vec<Target>> {
     let mut entries = vec![source.clone()];
     let mut pending = vec![source.clone()];
     while let Some(parent) = pending.pop() {
         crate::output::check(cancel)?;
-        if parent.directory {
+        if parent.directory && !parent.is_link() {
             for child in fs::read_dir(&parent.path)? {
                 crate::output::check(cancel)?;
-                let child = Target::capture(&child?.path())?;
-                if child.directory {
+                let child = Target::capture_for(&child?.path(), allow_links)?;
+                if child.directory && !child.is_link() {
                     pending.push(child.clone());
                 }
                 entries.push(child);
@@ -277,12 +353,12 @@ fn collect(source: &Target, cancel: &impl Fn() -> bool) -> io::Result<Vec<Target
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(entries)
 }
-fn check_tree(item: &PlannedItem, cancel: &impl Fn() -> bool) -> io::Result<()> {
+fn check_tree(item: &PlannedItem, allow_links: bool, cancel: &impl Fn() -> bool) -> io::Result<()> {
     let source = item
         .source
         .as_ref()
         .ok_or_else(|| invalid("원본 항목이 없습니다"))?;
-    let now = collect(source, cancel)?;
+    let now = collect(source, allow_links, cancel)?;
     if now.len() != item.tree.len()
         || now
             .iter()
@@ -363,7 +439,7 @@ pub fn prepare_expected(
                 issue: None,
                 tree: vec![],
             };
-            let source = Target::capture(&path);
+            let source = Target::capture_for(&path, true);
             if let Some((id, directory)) = expected {
                 let target = source
                     .as_ref()
@@ -377,7 +453,7 @@ pub fn prepare_expected(
             let result: io::Result<()> = (|| {
                 let source = source?;
                 protect(&source, &request.protected)?;
-                item.tree = collect(&source, cancel)?;
+                item.tree = collect(&source, true, cancel)?;
                 item.source = Some(source);
                 Ok(())
             })();
@@ -432,7 +508,7 @@ pub fn prepare_expected(
                 if item.existing.as_ref().is_some_and(|e| e.id == source.id) {
                     return Err(invalid("원본과 목적지가 같은 파일입니다"));
                 }
-                item.tree = collect(&source, cancel)?;
+                item.tree = collect(&source, false, cancel)?;
                 item.source = Some(source);
                 Ok(())
             })();
@@ -504,7 +580,7 @@ pub fn prepare_expected(
     }
     let tree = source
         .as_ref()
-        .map(|s| collect(s, cancel))
+        .map(|s| collect(s, false, cancel))
         .transpose()?
         .unwrap_or_default();
     progress(Progress {
@@ -733,7 +809,7 @@ fn copy_item(
     value: Progress,
     destination: &Path,
 ) -> io::Result<()> {
-    check_tree(item, cancel)?;
+    check_tree(item, false, cancel)?;
     let source = item.source.as_ref().unwrap();
     let staged = temp_name(&parent.path);
     let mut owned = None;
@@ -825,11 +901,15 @@ fn remove_bound(target: &Target) -> io::Result<()> {
         .share_mode(3)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(&target.path)?;
-    if !target.unchanged(&Target::from_file(target.path.clone(), &file)?) {
+    if !target.unchanged(&Target::from_file(
+        target.path.clone(),
+        &file,
+        target.is_link(),
+    )?) {
         return Err(io::Error::other("원본 제거 직전 대상이 변경되었습니다"));
     }
     let info = FILE_DISPOSITION_INFO { DeleteFile: true };
-    // 재조회한 바로 그 핸들만 제거 표시하며 경로의 다른 객체를 삭제하지 않는 이동 마무리.
+    // 링크를 따라가지 않고 식별자를 확인한 핸들만 삭제 표시.
     if unsafe {
         SetFileInformationByHandle(
             file.as_raw_handle(),
@@ -845,10 +925,11 @@ fn remove_bound(target: &Target) -> io::Result<()> {
 }
 fn remove_tree(
     item: &PlannedItem,
+    allow_links: bool,
     cancel: &impl Fn() -> bool,
     mut removed: impl FnMut(),
 ) -> io::Result<()> {
-    check_tree(item, cancel)?;
+    check_tree(item, allow_links, cancel)?;
     let mut entries: Vec<_> = item.tree.iter().collect();
     entries.sort_by_key(|target| std::cmp::Reverse(target.path.components().count()));
     for target in entries {
@@ -866,7 +947,7 @@ fn move_item(
     value: Progress,
     destination: &Path,
 ) -> io::Result<()> {
-    check_tree(item, cancel)?;
+    check_tree(item, false, cancel)?;
     crate::output::check(cancel)?;
     // 디렉터리의 교차 볼륨 이름 교체는 ERROR_NOT_SAME_DEVICE 외 오류도 반환 가능하므로 ID로 사전 분기.
     if item.collision != Collision::Replace && item.source.as_ref().unwrap().id.0 == parent.id.0 {
@@ -877,7 +958,7 @@ fn move_item(
         }
     }
     copy_item(item, parent, cancel, progress, value, destination)?;
-    remove_tree(item, cancel, || {}).map_err(|error| {
+    remove_tree(item, false, cancel, || {}).map_err(|error| {
         io::Error::new(
             error.kind(),
             format!("목적지 복사 완료 · 원본 일부 또는 전체 유지: {error}"),
@@ -959,12 +1040,12 @@ pub fn execute_with_recycler(
             }
             match &plan.action {
                 Action::Delete { permanent: false } => {
-                    check_tree(&item, cancel)?;
+                    check_tree(&item, true, cancel)?;
                     destination = recycle(item.source.as_ref().unwrap())?;
                 }
                 Action::Delete { permanent: true } => {
                     let mut last_update = Instant::now();
-                    remove_tree(&item, cancel, || {
+                    remove_tree(&item, true, cancel, || {
                         removed += 1;
                         if last_update.elapsed() >= Duration::from_millis(75) {
                             progress(Progress {
@@ -977,7 +1058,7 @@ pub fn execute_with_recycler(
                 }
                 Action::NewFolder { .. } => fs::create_dir(&destination)?,
                 Action::Rename { .. } => {
-                    check_tree(&item, cancel)?;
+                    check_tree(&item, false, cancel)?;
                     rename(&item.source.as_ref().unwrap().path, &destination)?;
                 }
                 Action::Move { .. } => move_item(
@@ -1415,7 +1496,22 @@ mod tests {
         ));
     }
     #[test]
-    fn copy_coalesces_parent_selection_and_file_actions_refuse_linked_subtrees_and_invalid_names() {
+    fn junction_substitute_path_excludes_volume_mounts() {
+        let mount_buffer = |path: &str| {
+            let name: Vec<_> = path.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            let mut data = vec![0; 16];
+            data[10..12].copy_from_slice(&(name.len() as u16).to_le_bytes());
+            data.extend(name);
+            data
+        };
+        assert!(is_directory_junction(&mount_buffer(r"\??\C:\test")));
+        assert!(!is_directory_junction(&mount_buffer(
+            r"\??\Volume{11111111-1111-1111-1111-111111111111}\"
+        )));
+    }
+
+    #[test]
+    fn copy_coalesces_selection_and_deletion_preserves_a_junction_target() {
         let f = Fixture::new();
         fs::create_dir_all(f.0.join("source/sub")).unwrap();
         fs::create_dir(f.0.join("to")).unwrap();
@@ -1448,6 +1544,18 @@ mod tests {
             execute(plan, &|| false, &mut |_| {}).items[0].outcome,
             Outcome::Failed(_)
         ));
+        assert_eq!(fs::read(f.0.join("source/sub/a")).unwrap(), b"12345");
+        let through_link = prepare(
+            Request {
+                action: Action::Delete { permanent: true },
+                paths: vec![link.join("source/sub/a")],
+                protected: vec![f.0.clone()],
+            },
+            &|| false,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(through_link.items[0].issue.is_some());
         let deletion = prepare(
             Request {
                 action: Action::Delete { permanent: true },
@@ -1458,13 +1566,10 @@ mod tests {
             &mut |_| {},
         )
         .unwrap();
-        assert!(matches!(
-            execute(deletion, &|| false, &mut |_| {}).items[0].outcome,
-            Outcome::Failed(_)
-        ));
-        assert_eq!(fs::read(f.0.join("source/sub/a")).unwrap(), b"12345");
+        let report = execute(deletion, &|| false, &mut |_| {});
+        assert_eq!(report.items[0].outcome, Outcome::Completed);
+        assert!(!f.0.join("source").exists());
         assert_eq!(fs::read(f.0.join("to/source/sub/a")).unwrap(), b"12345");
-        fs::remove_dir(link).unwrap();
         for name in ["..", "CON.txt", "name.", "a/b", "x:y", "LPT¹"] {
             assert!(validate_name(OsStr::new(name)).is_err());
         }
@@ -1480,6 +1585,92 @@ mod tests {
             &mut |_| {}
         )
         .is_err());
+    }
+
+    #[test]
+    #[ignore = "파일 심볼릭 링크 생성에 Windows 개발자 모드 또는 권한 필요"]
+    fn permanent_delete_unlinks_file_and_directory_symlinks_without_following_them() {
+        use std::os::windows::fs::{symlink_dir, symlink_file};
+
+        let f = Fixture::new();
+        let source = f.0.join("source");
+        let outside = f.0.join("outside");
+        fs::create_dir(&source).unwrap();
+        fs::create_dir(&outside).unwrap();
+        let retained = outside.join("keep.txt");
+        fs::write(&retained, b"keep").unwrap();
+        symlink_file(&retained, source.join("file-link")).unwrap();
+        symlink_file(outside.join("missing"), source.join("dangling")).unwrap();
+        symlink_dir(&outside, source.join("directory-link")).unwrap();
+        let direct = f.0.join("direct");
+        symlink_file(&retained, &direct).unwrap();
+        let plan = prepare(
+            Request {
+                action: Action::Delete { permanent: true },
+                paths: vec![source.clone(), direct.clone()],
+                protected: vec![f.0.clone()],
+            },
+            &|| false,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(plan.items[0].tree.len(), 4);
+        let report = execute(plan, &|| false, &mut |_| {});
+        assert!(report.items.iter().all(ItemResult::succeeded), "{report:?}");
+        assert!(!source.exists());
+        assert!(fs::symlink_metadata(direct).is_err());
+        assert_eq!(fs::read(retained).unwrap(), b"keep");
+    }
+
+    #[test]
+    #[ignore = "실제 Windows 휴지통과 파일 심볼릭 링크 권한 필요"]
+    fn recycle_preserves_symlink_and_the_external_target() {
+        use std::os::windows::fs::symlink_file;
+
+        let f = Fixture::new();
+        let retained = f.0.join("keep.txt");
+        fs::write(&retained, b"keep").unwrap();
+        let source = f.0.join("source");
+        fs::create_dir(&source).unwrap();
+        symlink_file(&retained, source.join("link")).unwrap();
+        let direct = f.0.join("direct");
+        symlink_file(&retained, &direct).unwrap();
+        let dangling = f.0.join("dangling");
+        symlink_file(f.0.join("missing"), &dangling).unwrap();
+        for path in [source, direct, dangling] {
+            let plan = prepare(
+                Request {
+                    action: Action::Delete { permanent: false },
+                    paths: vec![path.clone()],
+                    protected: vec![f.0.clone()],
+                },
+                &|| false,
+                &mut |_| {},
+            )
+            .unwrap();
+            let report = execute(plan, &|| false, &mut |_| {});
+            let result = &report.items[0];
+            assert!(result.succeeded(), "{report:?}");
+            let recycled = &result.destination;
+            let metadata = fs::symlink_metadata(recycled).unwrap();
+            let checked_link = if metadata.is_dir() {
+                recycled.join("link")
+            } else {
+                recycled.clone()
+            };
+            assert!(fs::symlink_metadata(&checked_link)
+                .unwrap()
+                .file_type()
+                .is_symlink());
+            assert!(fs::symlink_metadata(path).is_err());
+            assert_eq!(fs::read(&retained).unwrap(), b"keep");
+            // 이번 실험으로 휴지통에 옮긴 항목만 정리.
+            if metadata.is_dir() {
+                fs::remove_dir_all(recycled).unwrap();
+            } else {
+                fs::remove_file(recycled).unwrap();
+            }
+        }
     }
     #[test]
     fn cancelled_replacement_keeps_original_and_changed_sources_fail_individually() {

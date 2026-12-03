@@ -1,8 +1,8 @@
 use crate::file_ops::Target;
 use std::{
-    io,
-    os::windows::ffi::OsStrExt,
-    path::{Path, PathBuf},
+    fs, io,
+    os::windows::ffi::{OsStrExt, OsStringExt},
+    path::PathBuf,
 };
 use windows::{
     core::PCWSTR,
@@ -20,6 +20,14 @@ impl Drop for Apartment {
         unsafe {
             CoUninitialize();
         }
+    }
+}
+fn shell_path(item: &IShellItem) -> io::Result<PathBuf> {
+    unsafe {
+        let text = item.GetDisplayName(SIGDN_FILESYSPATH).map_err(error)?;
+        let path = std::ffi::OsString::from_wide(std::slice::from_raw_parts(text.0, text.len()));
+        CoTaskMemFree(Some(text.0.cast()));
+        Ok(PathBuf::from(path))
     }
 }
 /// 영구 제거 API로 전환하지 않고 Windows의 명시적 휴지통 동작만 요청.
@@ -59,6 +67,12 @@ pub fn send(target: &Target) -> io::Result<PathBuf> {
     let recycled = unsafe {
         let source: IShellItem =
             SHCreateItemFromParsingName(PCWSTR(path.as_ptr()), None).map_err(error)?;
+        if target.is_link() && crate::file_ops::comparable_path(&shell_path(&source)?)? != ordinary
+        {
+            return Err(io::Error::other(
+                "휴지통으로 이동할 링크 경로를 확인하지 못했습니다",
+            ));
+        }
         let parent = source.GetParent().map_err(error)?;
         let transfer: ITransferSource =
             parent.BindToHandler(None, &BHID_Transfer).map_err(error)?;
@@ -68,16 +82,14 @@ pub fn send(target: &Target) -> io::Result<PathBuf> {
         let item = transfer
             .RecycleItem(&source, &bin, TSF_NORMAL.0 as u32)
             .map_err(error)?;
-        let text = item.GetDisplayName(SIGDN_FILESYSPATH).map_err(error)?;
-        let len = text.len();
-        use std::os::windows::ffi::OsStringExt;
-        let path = PathBuf::from(std::ffi::OsString::from_wide(std::slice::from_raw_parts(
-            text.0, len,
-        )));
-        CoTaskMemFree(Some(text.0.cast()));
-        path
+        shell_path(&item)?
     };
-    if recycled == target.path || Path::new(&target.path).try_exists()? {
+    let removed = match fs::symlink_metadata(&target.path) {
+        Ok(_) => false,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => true,
+        Err(e) => return Err(e),
+    };
+    if recycled == target.path || !removed {
         return Err(io::Error::other("휴지통 이동 완료를 확인하지 못했습니다"));
     }
     Ok(recycled)
