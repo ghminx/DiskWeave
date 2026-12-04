@@ -108,6 +108,13 @@ fn run() -> io::Result<()> {
     if arguments.first().is_some_and(|a| a == "--apply-update") {
         return update::finish_update(&arguments[1..]);
     }
+    if let Some(result) = arguments
+        .is_empty()
+        .then(update::recover_if_helper)
+        .flatten()
+    {
+        return result;
+    }
     if let [command, stage] = arguments.as_slice() {
         if command == "--update-result" {
             return gui::run(true, Some(update::read_install_result(stage)))

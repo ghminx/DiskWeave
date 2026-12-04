@@ -14,12 +14,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ghminx/DiskWeave/releases/download/v1.0.2/DiskWeave-1.0.2-windows-x64.zip"><img src="https://img.shields.io/badge/Download-Windows%20x64-246FA8?style=for-the-badge" alt="Download for Windows x64"></a>
+  <a href="https://github.com/ghminx/DiskWeave/releases/download/v1.0.3/DiskWeave-1.0.3-windows-x64.zip"><img src="https://img.shields.io/badge/Download-Windows%20x64-246FA8?style=for-the-badge" alt="Download for Windows x64"></a>
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick Start</a> · <a href="docs/portable-readme.md">User Guide (Korean)</a> · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v1.0.2">Release Notes</a><br>
-  <sub>Windows 10/11 x64 · Portable ZIP · v1.0.2</sub><br>
+  <a href="#quick-start">Quick Start</a> · <a href="docs/portable-readme.md">User Guide (Korean)</a> · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v1.0.3">Release Notes</a><br>
+  <sub>Windows 10/11 x64 · Portable ZIP · v1.0.3</sub><br>
   <a href="README.md">한국어</a> · <strong>English</strong>
 </p>
 
@@ -58,7 +58,9 @@ You can delete folders that contain symbolic links or standard directory junctio
 
 DiskWeave opens an update prompt when it finds a newer stable release at startup. Choose **Update** to install it and restart the app, or **Cancel** to keep using your current version. You can also check for updates in **Settings → About**. The app opens normally when offline.
 
-The distributed executable is unsigned, so Smart App Control on Windows 11 may block it. [v1.0.2 release notes](https://github.com/ghminx/DiskWeave/releases/tag/v1.0.2)
+DiskWeave backs up the current executable before replacing it and attempts to restore it if the new version fails to start. If an interrupted update leaves the app unable to open, follow the [recovery instructions](docs/portable-readme.md).
+
+The distributed executable is unsigned, so Smart App Control on Windows 11 may block it. [v1.0.3 release notes](https://github.com/ghminx/DiskWeave/releases/tag/v1.0.3)
 
 ## Build from Source
 

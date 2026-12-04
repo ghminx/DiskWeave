@@ -69,6 +69,7 @@ pub struct DiskWeaveApp {
     request_admin_on_startup: bool,
     skip_startup_update_check: bool,
     updates: crate::update::Controller,
+    update_acknowledgement: Option<(crate::update::InstallResult, Option<u64>)>,
     visible_watches: crate::visible_watch::VisibleWatches,
     live_rows: folder_updates::LiveRows,
     parked_live_rows: folder_updates::LiveRows,
@@ -170,12 +171,18 @@ pub fn run(
                 }
             }
             if let Some(result) = update_result {
-                let result = result
-                    .and_then(crate::update::InstallResult::acknowledge)
-                    .unwrap_or_else(|error| {
-                        format!("업데이트 결과를 확인하지 못했습니다. {error}")
-                    });
-                app.updates.record_startup_result(result);
+                match result {
+                    Ok(result) => {
+                        app.update_acknowledgement = Some((result, None));
+                        creation.egui_ctx.request_repaint();
+                    }
+                    Err(error) => app.updates.record_startup_result(format!(
+                        "업데이트 결과를 확인하지 못했습니다. {error}"
+                    )),
+                }
+                app.open_information_settings(&creation.egui_ctx);
+            } else if let Some(message) = crate::update::inspect_installation() {
+                app.updates.record_startup_result(message);
                 app.open_information_settings(&creation.egui_ctx);
             } else if !app.skip_startup_update_check {
                 app.updates.check(&creation.egui_ctx, false);
@@ -3914,7 +3921,7 @@ impl eframe::App for DiskWeaveApp {
         if self.archive_record.is_none() {
             self.updates.poll();
             let idle = self.update_idle() && !ctx.input(|i| i.viewport().close_requested());
-            if self.updates.start_if_ready(idle) {
+            if self.updates.start_if_ready(ctx, idle) {
                 self.desktop.life.exit = true;
                 self.file_close_requested = true;
             }
@@ -3923,6 +3930,21 @@ impl eframe::App for DiskWeaveApp {
         }
     }
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if let Some((_, first)) = self.update_acknowledgement.as_mut() {
+            let frame = ui.ctx().cumulative_frame_nr();
+            // egui의 추가 레이아웃 패스와 실제 다음 프레임 구분.
+            if frame > *first.get_or_insert(frame) {
+                let (result, _) = self
+                    .update_acknowledgement
+                    .take()
+                    .expect("대기 중인 업데이트 결과");
+                let message = result.acknowledge().unwrap_or_else(|error| {
+                    format!("업데이트 결과를 확인하지 못했습니다. {error}")
+                });
+                self.updates.record_startup_result(message);
+            }
+            ui.ctx().request_repaint();
+        }
         resize_main_window(ui.ctx());
         if self.archive_record.is_none() {
             self.quick_window(ui.ctx());

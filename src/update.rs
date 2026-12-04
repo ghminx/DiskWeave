@@ -1,10 +1,14 @@
 mod install;
 mod network;
 
-pub use install::{finish_update, read_install_result, InstallResult};
+pub use install::{
+    finish_update, inspect_installation, read_install_result, recover_if_helper, InstallResult,
+};
 
 use serde::Deserialize;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
+use std::time::Duration;
 use std::{ffi::OsStr, io, os::windows::ffi::OsStrExt};
 
 use eframe::egui;
@@ -141,7 +145,10 @@ enum Job {
         manual: bool,
         result: Receiver<io::Result<Option<Release>>>,
     },
-    Download(Receiver<io::Result<install::Prepared>>),
+    Download {
+        result: Receiver<io::Result<install::Prepared>>,
+        transfer: Arc<network::Transfer>,
+    },
 }
 
 #[derive(Default)]
@@ -157,13 +164,19 @@ fn worker<T: Send + 'static>(
     ctx: &egui::Context,
     action: impl FnOnce() -> T + Send + 'static,
 ) -> io::Result<Receiver<T>> {
+    struct Repaint(egui::Context);
+    impl Drop for Repaint {
+        fn drop(&mut self) {
+            self.0.request_repaint();
+        }
+    }
     let (send, receive) = mpsc::channel();
     let ctx = ctx.clone();
     std::thread::Builder::new()
         .name("diskweave-update".into())
         .spawn(move || {
+            let _repaint = Repaint(ctx);
             let _ = send.send(action());
-            ctx.request_repaint();
         })?;
     Ok(receive)
 }
@@ -235,35 +248,48 @@ impl Controller {
                     CheckOutcome::Quiet => {}
                 }
             }
-            Some(Job::Download(result)) => {
+            Some(Job::Download { result, transfer }) => {
                 let Some(result) = completed(result) else {
                     return;
                 };
+                let cancelled = transfer.cancelled();
                 self.job = None;
-                match result {
-                    Ok(prepared) => self.prepared = Some(prepared),
-                    Err(e) => self.status = Some(format!("업데이트를 준비하지 못했습니다. {e}")),
+                if cancelled {
+                    self.status = Some("업데이트 다운로드를 취소했습니다.".into());
+                } else {
+                    match result {
+                        Ok(prepared) => self.prepared = Some(prepared),
+                        Err(e) => {
+                            self.status = Some(format!("업데이트를 준비하지 못했습니다. {e}"))
+                        }
+                    }
                 }
             }
             None => {}
         }
     }
 
-    pub fn start_if_ready(&mut self, idle: bool) -> bool {
+    pub fn start_if_ready(&mut self, ctx: &egui::Context, idle: bool) -> bool {
         if !idle {
             return false;
         }
-        let Some(prepared) = self.prepared.take() else {
+        let Some(prepared) = &mut self.prepared else {
             return false;
         };
-        match prepared.start() {
-            Ok(()) => {
+        match prepared.advance() {
+            Ok(true) => {
+                self.prepared = None;
                 self.offer = None;
                 self.startup_prompt = false;
                 self.status = Some("업데이트를 적용하고 다시 시작합니다.".into());
                 true
             }
+            Ok(false) => {
+                ctx.request_repaint_after(Duration::from_millis(60));
+                false
+            }
             Err(e) => {
+                self.prepared = None;
                 self.status = Some(format!("업데이트를 시작하지 못했습니다. {e}"));
                 false
             }
@@ -271,13 +297,38 @@ impl Controller {
     }
 
     fn start_download(&mut self, ctx: &egui::Context) {
+        if self.job.is_some() || self.prepared.is_some() {
+            return;
+        }
         let Some(release) = self.offer.clone() else {
             return;
         };
         self.status = None;
-        match worker(ctx, move || install::prepare(&release)) {
-            Ok(result) => self.job = Some(Job::Download(result)),
+        let transfer = Arc::new(network::Transfer::new());
+        let download = Arc::clone(&transfer);
+        match worker(ctx, move || install::prepare(&release, &download)) {
+            Ok(result) => self.job = Some(Job::Download { result, transfer }),
             Err(e) => self.status = Some(format!("업데이트를 시작하지 못했습니다. {e}")),
+        }
+    }
+
+    fn download_status(&self, ui: &mut egui::Ui) -> bool {
+        let Some(Job::Download { transfer, .. }) = &self.job else {
+            return false;
+        };
+        let total = self.offer.as_ref().expect("다운로드 중인 릴리스").size;
+        let progress = transfer.received() as f32 / total as f32;
+        ui.add(egui::ProgressBar::new(progress).show_percentage());
+        if transfer.cancelled() {
+            ui.small("다운로드 취소 중…");
+        }
+        ui.ctx().request_repaint_after(Duration::from_millis(100));
+        !transfer.cancelled()
+    }
+
+    fn cancel_download(&self) {
+        if let Some(Job::Download { transfer, .. }) = &self.job {
+            transfer.cancel();
         }
     }
 
@@ -287,7 +338,8 @@ impl Controller {
         let Some(release) = self.offer.as_ref().filter(|_| self.startup_prompt) else {
             return false;
         };
-        let downloading = matches!(self.job, Some(Job::Download(_)));
+        let downloading = matches!(self.job, Some(Job::Download { .. }));
+        let mut download_cancellable = false;
         let waiting = self.prepared.is_some();
         let dialog = egui::Modal::new(egui::Id::unique("startup_update"))
             .frame(ui_style::dialog_frame())
@@ -310,11 +362,10 @@ impl Controller {
                 ui.label(format!("DiskWeave {}로 업데이트할까요?", release.label()));
                 ui.small("업데이트가 끝나면 앱이 다시 시작됩니다.");
                 if downloading {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.small("업데이트 다운로드 및 확인 중…");
-                    });
-                } else if waiting || !idle {
+                    download_cancellable = self.download_status(ui);
+                } else if waiting && idle {
+                    ui.small("업데이트를 시작하는 중…");
+                } else if !idle {
                     ui.small("진행 중인 작업이 끝나면 업데이트할 수 있습니다.");
                 } else if let Some(status) = &self.status {
                     ui.colored_label(egui::Color32::LIGHT_RED, status);
@@ -327,13 +378,18 @@ impl Controller {
                         )
                         .clicked();
                     let cancel = ui
-                        .add_enabled(!downloading, egui::Button::new("취소"))
+                        .add_enabled(
+                            !downloading || download_cancellable,
+                            egui::Button::new("취소"),
+                        )
                         .clicked();
                     (cancel, update)
                 })
             });
         let (cancel, update) = dialog.inner;
-        if !downloading && (cancel || dialog.should_close()) {
+        if downloading && cancel {
+            self.cancel_download();
+        } else if !downloading && (cancel || dialog.should_close()) {
             self.startup_prompt = false;
             self.prepared = None;
         } else if update {
@@ -343,7 +399,7 @@ impl Controller {
     }
 
     pub fn show_settings(&mut self, ui: &mut egui::Ui, idle: bool) {
-        let downloading = matches!(self.job, Some(Job::Download(_)));
+        let downloading = matches!(self.job, Some(Job::Download { .. }));
         let checking = matches!(self.job, Some(Job::Check { .. }));
         let manual_check = matches!(self.job, Some(Job::Check { manual: true, .. }));
         let waiting = self.prepared.is_some();
@@ -374,14 +430,18 @@ impl Controller {
                 ui.hyperlink_to("릴리스 보기", release.page());
             });
         }
-        if downloading || checking {
+        if downloading {
+            let cancellable = self.download_status(ui);
+            if ui
+                .add_enabled(cancellable, egui::Button::new("다운로드 취소"))
+                .clicked()
+            {
+                self.cancel_download();
+            }
+        } else if checking {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.small(if downloading {
-                    "업데이트 다운로드 및 확인 중…"
-                } else {
-                    "업데이트 확인 중…"
-                });
+                ui.small("업데이트 확인 중…");
             });
         } else if waiting || self.offer.is_some() && !idle {
             ui.small("진행 중인 작업이 끝나면 업데이트할 수 있습니다.");
@@ -398,6 +458,54 @@ impl Controller {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_check_cannot_be_replaced_by_a_second_download() {
+        let (send, result) = mpsc::channel();
+        let mut controller = Controller {
+            job: Some(Job::Check {
+                manual: true,
+                result,
+            }),
+            offer: Some(Release {
+                version: [2, 0, 0],
+                size: 8192,
+                digest: [1; 32],
+                download: "/test".into(),
+            }),
+            ..Controller::default()
+        };
+        controller.start_download(&egui::Context::default());
+        assert!(matches!(controller.job, Some(Job::Check { .. })));
+        send.send(Ok(None)).unwrap();
+        controller.poll();
+        assert!(controller.job.is_none());
+    }
+
+    #[test]
+    fn cancelled_and_disconnected_downloads_clear_the_job_for_retry() {
+        for cancel in [false, true] {
+            let (send, result) = mpsc::channel();
+            let transfer = Arc::new(network::Transfer::new());
+            let mut controller = Controller {
+                job: Some(Job::Download { result, transfer }),
+                ..Controller::default()
+            };
+            if cancel {
+                controller.cancel_download();
+            }
+            drop(send);
+            controller.poll();
+            assert!(controller.job.is_none());
+            assert!(controller.prepared.is_none());
+            let expected = if cancel {
+                "다운로드를 취소"
+            } else {
+                "작업이 중단"
+            };
+            assert!(controller.status.unwrap().contains(expected));
+        }
+    }
 
     #[test]
     fn startup_offer_opens_a_dismissible_prompt_and_keeps_the_settings_offer() {

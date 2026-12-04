@@ -14,12 +14,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/ghminx/DiskWeave/releases/download/v1.0.2/DiskWeave-1.0.2-windows-x64.zip"><img src="https://img.shields.io/badge/Download-Windows%20x64-246FA8?style=for-the-badge" alt="Windows x64용 다운로드"></a>
+  <a href="https://github.com/ghminx/DiskWeave/releases/download/v1.0.3/DiskWeave-1.0.3-windows-x64.zip"><img src="https://img.shields.io/badge/Download-Windows%20x64-246FA8?style=for-the-badge" alt="Windows x64용 다운로드"></a>
 </p>
 
 <p align="center">
-  <a href="#quick-start">사용 방법</a> · <a href="docs/portable-readme.md">상세 안내</a> · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v1.0.2">업데이트 내역</a><br>
-  <sub>Windows 10/11 x64 · 설치 없이 실행 · v1.0.2</sub><br>
+  <a href="#quick-start">사용 방법</a> · <a href="docs/portable-readme.md">상세 안내</a> · <a href="https://github.com/ghminx/DiskWeave/releases/tag/v1.0.3">업데이트 내역</a><br>
+  <sub>Windows 10/11 x64 · 설치 없이 실행 · v1.0.3</sub><br>
   <strong>한국어</strong> · <a href="README.en.md">English</a>
 </p>
 
@@ -56,7 +56,9 @@
 
 시작할 때 새 버전을 찾으면 업데이트할지 묻습니다. **업데이트**를 누르면 실행 파일을 교체하고 앱이 다시 열립니다. 업데이트는 일반 권한에서 할 수 있으며, **설정 → 정보**에서도 직접 확인할 수 있습니다. 인터넷이 끊겨 있어도 앱은 그대로 쓸 수 있습니다.
 
-실행 파일에 디지털 서명이 없어서, Windows 11에서 Smart App Control을 켜 두면 실행이 막힐 수 있습니다. [v1.0.2 업데이트 내역](https://github.com/ghminx/DiskWeave/releases/tag/v1.0.2)
+업데이트할 때 기존 실행 파일을 먼저 백업합니다. 새 버전이 시작되지 않으면 이전 버전 복구를 시도합니다. 교체 도중 업데이트가 중단돼 앱을 열 수 없을 때는 [복구 안내](docs/portable-readme.md)를 참고하세요.
+
+실행 파일에 디지털 서명이 없어서, Windows 11에서 Smart App Control을 켜 두면 실행이 막힐 수 있습니다. [v1.0.3 업데이트 내역](https://github.com/ghminx/DiskWeave/releases/tag/v1.0.3)
 
 ## Build from Source
 
